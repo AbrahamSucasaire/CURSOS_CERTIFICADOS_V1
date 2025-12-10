@@ -14,6 +14,7 @@ import { deleteStoredFile, isBase64Image, saveBase64Image } from "@/lib/file-sto
 const LEVEL_VALUES = ["BEGINNER", "INTERMEDIATE", "ADVANCED"] as const
 const STATUS_VALUES = ["ACTIVE", "DRAFT", "ARCHIVED"] as const
 const INSTRUCTOR_PHOTO_DIRECTORY = "uploads/instructors"
+const COURSE_FLYER_DIRECTORY = "flyers"
 const DATETIME_WITH_SECONDS_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/
 
 const sanitizeNumber = (value: number | undefined, fallback = 0) => {
@@ -120,6 +121,16 @@ const CourseBaseSchema = z.object({
     .refine((value) => STATUS_VALUES.includes(value as (typeof STATUS_VALUES)[number]), "invalid_status")
     .optional(),
   revenue: z.number({ invalid_type_error: "revenue_must_be_number" }).min(0).optional(),
+  flyer: z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((value) => {
+      if (typeof value === "string") {
+        const trimmed = value.trim()
+        return trimmed.length > 0 ? trimmed : null
+      }
+      return value ?? null
+    }),
 })
 
 const CourseCreateSchema = CourseBaseSchema.superRefine((data, ctx) => {
@@ -143,6 +154,7 @@ const COURSE_SELECT = `SELECT c.id,
               c.rating,
               c.color,
               c.icon,
+              c.flyer,
               c.instructorId,
               i.name AS instructorName,
               i.bio AS instructorBio,
@@ -230,12 +242,14 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   let storedInstructorPhotoPath: string | null = null
+  let storedCourseFlyerPath: string | null = null
   try {
     const payload = await parseJsonBody(request, CourseCreateSchema)
     const coursePayload = await withTransaction(async (connection) => {
       const sectionsInput = payload.sections ?? []
 
       let instructorId = payload.instructorId ?? null
+      let courseFlyerValue: string | null = null
 
       if (instructorId != null) {
         const instructorExists = await queryOne<{ id: number }>(
@@ -278,6 +292,20 @@ export async function POST(request: NextRequest) {
         throw new HttpError(400, "instructor_required")
       }
 
+      if (typeof payload.flyer === "string" && payload.flyer.length > 0) {
+        if (isBase64Image(payload.flyer)) {
+          const savedFlyer = await saveBase64Image({
+            data: payload.flyer,
+            directory: COURSE_FLYER_DIRECTORY,
+            filename: payload.slug ?? payload.title,
+          })
+          storedCourseFlyerPath = savedFlyer.relativePath
+          courseFlyerValue = savedFlyer.relativePath
+        } else {
+          courseFlyerValue = payload.flyer
+        }
+      }
+
       const slug = payload.slug ? slugify(payload.slug) : await generateUniqueSlug(payload.title, connection)
 
       const students = sanitizeNumber(payload.students, 0)
@@ -287,8 +315,8 @@ export async function POST(request: NextRequest) {
       const scheduledAt = normalizeScheduledAtInput(payload.scheduledAt ?? null)
 
       const courseResult = await execute(
-        `INSERT INTO Course (slug, title, category, categoryId, description, level, students, rating, color, icon, instructorId, price, duration, scheduledAt, revenue, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO Course (slug, title, category, categoryId, description, level, students, rating, color, icon, flyer, instructorId, price, duration, scheduledAt, revenue, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           slug,
           payload.title,
@@ -300,6 +328,7 @@ export async function POST(request: NextRequest) {
           rating,
           payload.color ?? "#2563eb",
           payload.icon ?? "book-open",
+          courseFlyerValue,
           instructorId,
           price,
           payload.duration,
@@ -341,11 +370,15 @@ export async function POST(request: NextRequest) {
       })
     })
     storedInstructorPhotoPath = null
+    storedCourseFlyerPath = null
 
     return buildSuccessResponse({ course: coursePayload }, 201)
   } catch (error: any) {
     if (storedInstructorPhotoPath) {
       await deleteStoredFile(storedInstructorPhotoPath).catch(() => undefined)
+    }
+    if (storedCourseFlyerPath) {
+      await deleteStoredFile(storedCourseFlyerPath).catch(() => undefined)
     }
     if (error?.code === "ER_DUP_ENTRY") {
       return handleRouteError(new HttpError(409, "course_slug_exists"), "api/courses#post")

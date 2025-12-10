@@ -7,10 +7,12 @@ import {
   type CertificateRow,
   type EnrollmentRow,
 } from "@/lib/course-transformers"
+import { deleteStoredFile, isBase64Image, saveBase64Image } from "@/lib/file-storage"
 import { CourseUpdateSchema } from "../route"
 import { parseJsonBody, handleRouteError, HttpError, slugify, buildSuccessResponse } from "@/lib/api-utils"
 
 const DATETIME_WITH_SECONDS_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/
+const COURSE_FLYER_DIRECTORY = "flyers"
 
 const normalizeScheduledAtInput = (value: string | Date | null | undefined) => {
   if (value == null) {
@@ -52,6 +54,7 @@ const COURSE_SELECT = `SELECT c.id,
               c.rating,
               c.color,
               c.icon,
+              c.flyer,
               c.instructorId,
               i.name AS instructorName,
               i.bio AS instructorBio,
@@ -127,14 +130,17 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   const { id } = await params
 
+  let storedFlyerPath: string | null = null
   try {
     const currentCourse = await ensureCourse(id)
     const payload = await parseJsonBody(request, CourseUpdateSchema)
+    const previousFlyerPath = currentCourse.flyer ?? null
 
     const updates: string[] = []
     const values: unknown[] = []
     let targetInstructorId =
       currentCourse.instructorId != null ? Number(currentCourse.instructorId) : null
+    let shouldDeletePreviousFlyer = false
 
     if (payload.title !== undefined) {
       updates.push("title = ?")
@@ -194,6 +200,40 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       values.push(payload.icon)
     }
 
+    if (payload.flyer !== undefined) {
+      if (payload.flyer === null) {
+        updates.push("flyer = NULL")
+        if (previousFlyerPath) {
+          shouldDeletePreviousFlyer = true
+        }
+      } else if (typeof payload.flyer === "string" && payload.flyer.length > 0) {
+        if (isBase64Image(payload.flyer)) {
+          const savedFlyer = await saveBase64Image({
+            data: payload.flyer,
+            directory: COURSE_FLYER_DIRECTORY,
+            filename: payload.slug ?? payload.title ?? currentCourse.title,
+          })
+          storedFlyerPath = savedFlyer.relativePath
+          updates.push("flyer = ?")
+          values.push(savedFlyer.relativePath)
+          if (previousFlyerPath && previousFlyerPath !== savedFlyer.relativePath) {
+            shouldDeletePreviousFlyer = true
+          }
+        } else {
+          updates.push("flyer = ?")
+          values.push(payload.flyer)
+          if (previousFlyerPath && previousFlyerPath !== payload.flyer) {
+            shouldDeletePreviousFlyer = true
+          }
+        }
+      } else {
+        updates.push("flyer = NULL")
+        if (previousFlyerPath) {
+          shouldDeletePreviousFlyer = true
+        }
+      }
+    }
+
     if (payload.instructorId !== undefined) {
       updates.push("instructorId = ?")
       values.push(payload.instructorId)
@@ -248,8 +288,17 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     const course = await ensureCourse(id)
     const payloadResponse = await loadDetail(course)
 
+    if (shouldDeletePreviousFlyer && previousFlyerPath && previousFlyerPath.includes("/flyers/")) {
+      await deleteStoredFile(previousFlyerPath).catch(() => undefined)
+    }
+
+    storedFlyerPath = null
+
     return buildSuccessResponse({ course: payloadResponse })
   } catch (error) {
+    if (storedFlyerPath) {
+      await deleteStoredFile(storedFlyerPath).catch(() => undefined)
+    }
     return handleRouteError(error, "api/courses/:id#put")
   }
 }

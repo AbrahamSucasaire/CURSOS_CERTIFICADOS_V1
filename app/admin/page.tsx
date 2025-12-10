@@ -33,6 +33,7 @@ interface AdminCourse {
   statusCode: StatusCode
   createdAt: string
   scheduledAt: string | null
+  flyer: string | null
   sections?: Array<{
     id: number
     name: string
@@ -100,6 +101,7 @@ const mapCoursePayloadToAdmin = (course: ApiCourse): AdminCourse => {
     statusCode,
     createdAt: new Date(course.createdAt ?? Date.now()).toISOString(),
     scheduledAt: course.scheduledAt ?? null,
+    flyer: course.flyer ?? null,
     sections: Array.isArray(course.sections) ? course.sections : [],
   }
 }

@@ -76,6 +76,7 @@ export type CourseRow = {
   rating: number
   color: string
   icon: string
+  flyer: string | null
   instructorId: Identifier | null
   instructorName: string | null
   instructorBio: string | null
@@ -131,6 +132,7 @@ export type CoursePayload = {
   rating: number
   color: string
   icon: string
+  flyer: string | null
   instructor: InstructorPayload
   price: number
   duration: string
@@ -238,6 +240,7 @@ export function toCoursePayload(
     // use an explicit color when provided, otherwise pick one deterministically from the palette
     color: pickCourseColor(course.color, course.slug ?? course.id),
     icon: course.icon,
+    flyer: course.flyer ?? null,
     instructor: {
       id: course.instructorId != null ? String(course.instructorId) : "",
       name: course.instructorName ?? "",

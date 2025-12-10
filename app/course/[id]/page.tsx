@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
+import Image from "next/image"
 import { useParams } from "next/navigation"
 import { ChevronLeft, BookOpen, Clock, Users, Star, CalendarDays } from "lucide-react"
 import Footer from "@/components/footer"
@@ -34,6 +35,7 @@ interface CourseDetail {
   scheduledAt: string | null
   level: string
   description: string
+  flyer: string | null
   sections: CourseSection[]
 }
 
@@ -140,6 +142,7 @@ export default function CoursePage() {
               rating: parseNumber(data.course.rating),
               students: parseNumber(data.course.students),
               price: parseNumber(data.course.price),
+              flyer: data.course.flyer ?? null,
             }
           : null
         setCourse(courseData)
@@ -194,13 +197,31 @@ export default function CoursePage() {
     <div className="min-h-screen flex flex-col bg-background">
       <div className="flex-1">
         {/* Hero Section */}
-        <div className="bg-gradient-to-r from-blue-500 to-purple-500 text-white py-12 px-4 md:px-8">
-          <div className="max-w-4xl mx-auto">
-            <Link href="/" className="inline-flex items-center gap-1 mb-4 hover:opacity-80 transition-opacity">
-              <ChevronLeft className="w-4 h-4" /> {t("course.back")}
-            </Link>
-            <h1 className="text-4xl md:text-5xl font-bold mb-4">{course.title}</h1>
-            <p className="text-lg opacity-90 mb-6">{course.description || t("course.descriptionFallback")}</p>
+        <div className="relative isolate overflow-hidden text-white">
+          <div className="absolute inset-0 -z-20">
+            {course.flyer ? (
+              <Image
+                src={course.flyer}
+                alt=""
+                aria-hidden="true"
+                fill
+                priority
+                sizes="100vw"
+                className="object-cover"
+              />
+            ) : (
+              <div className="h-full w-full bg-gradient-to-r from-blue-500 to-purple-500" aria-hidden="true" />
+            )}
+          </div>
+          <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/80 via-black/50 to-black/30" aria-hidden="true" />
+          <div className="relative py-12 px-4 md:px-8">
+            <div className="max-w-4xl mx-auto">
+              <Link href="/" className="inline-flex items-center gap-1 mb-4 hover:opacity-80 transition-opacity">
+                <ChevronLeft className="w-4 h-4" /> {t("course.back")}
+              </Link>
+              <h1 className="text-4xl md:text-5xl font-bold mb-4">{course.title}</h1>
+              <p className="text-lg opacity-90 mb-6">{course.description || t("course.descriptionFallback")}</p>
+            </div>
           </div>
         </div>
 

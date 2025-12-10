@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ChangeEvent } from "react"
+import Image from "next/image"
 import { BookOpenCheck, Info, Plus, Trash2, UserCircle, UsersRound, X } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { CourseDetailPayload, CoursePayload } from "@/lib/course-transformers"
@@ -33,6 +34,7 @@ interface CourseForEdit {
   status: "active" | "draft" | "archived"
   statusCode: StatusCode
   scheduledAt: string | null
+  flyer: string | null
 }
 
 interface Student {
@@ -137,6 +139,11 @@ export default function EditCourseModal({
   const [activeTab, setActiveTab] = useState<"course" | "instructor" | "students">("course")
   const [formData, setFormData] = useState<FormState>(buildFormState(course))
   const [instructorData, setInstructorData] = useState<InstructorFormState>(buildInstructorState(course))
+  const [flyerPreview, setFlyerPreview] = useState<string | null>(course.flyer ?? null)
+  const [flyerData, setFlyerData] = useState<string | null>(null)
+  const [flyerRemoved, setFlyerRemoved] = useState(false)
+  const [flyerError, setFlyerError] = useState<string | null>(null)
+  const flyerPreviewIsDataUrl = typeof flyerPreview === "string" && flyerPreview.startsWith("data:")
   const [students, setStudents] = useState<Student[]>([])
   const [isLoadingStudents, setIsLoadingStudents] = useState(false)
   const [studentsError, setStudentsError] = useState<string | null>(null)
@@ -144,10 +151,17 @@ export default function EditCourseModal({
   const [saveError, setSaveError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (!isOpen) {
+      return
+    }
     setFormData(buildFormState(course))
     setInstructorData(buildInstructorState(course))
+    setFlyerPreview(course.flyer ?? null)
+    setFlyerData(null)
+    setFlyerRemoved(false)
+    setFlyerError(null)
     setActiveTab("course")
-  }, [course])
+  }, [course, isOpen])
 
   useEffect(() => {
     if (!isOpen) {
@@ -263,6 +277,42 @@ export default function EditCourseModal({
     })
   }
 
+  const handleFlyerChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) {
+      return
+    }
+
+    if (!file.type.startsWith("image/")) {
+      setFlyerError("El archivo seleccionado no es una imagen válida.")
+      event.target.value = ""
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      const result = reader.result
+      if (typeof result === "string") {
+        setFlyerPreview(result)
+        setFlyerData(result)
+        setFlyerRemoved(false)
+        setFlyerError(null)
+      } else {
+        setFlyerError("No se pudo leer la imagen seleccionada.")
+      }
+    }
+
+    reader.readAsDataURL(file)
+    event.target.value = ""
+  }
+
+  const handleFlyerRemove = () => {
+    setFlyerPreview(null)
+    setFlyerData(null)
+    setFlyerRemoved(true)
+    setFlyerError(null)
+  }
+
   const handleSave = async () => {
     setIsSaving(true)
     setSaveError(null)
@@ -291,6 +341,12 @@ export default function EditCourseModal({
         name: trimmedInstructorName,
         bio: trimmedInstructorBio,
         experience: experienceItems,
+      }
+
+      if (flyerData !== null) {
+        payload.flyer = flyerData
+      } else if (flyerRemoved) {
+        payload.flyer = null
       }
 
       const response = await fetch(`/api/courses/${course.id}`, {
@@ -499,6 +555,57 @@ export default function EditCourseModal({
                       <p className="mt-1 text-xs text-muted-foreground">
                         Si todavía no hay fecha confirmada, deja este campo vacío y lo podrás completar más adelante.
                       </p>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-foreground mb-2">Flyer o banner</label>
+                      <div className="space-y-3">
+                        {flyerPreview ? (
+                          <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border border-border bg-background">
+                            <Image
+                              src={flyerPreview}
+                              alt={`Flyer del curso ${course.title}`}
+                              fill
+                              sizes="(min-width: 768px) 640px, 100vw"
+                              className="object-cover"
+                              priority={false}
+                              unoptimized={flyerPreviewIsDataUrl}
+                            />
+                          </div>
+                        ) : (
+                          <div className="flex h-40 w-full items-center justify-center rounded-lg border border-dashed border-border bg-background/60 text-sm text-muted-foreground">
+                            Aún no se ha cargado ningún flyer.
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-3">
+                          <label
+                            className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground transition hover:border-primary hover:text-primary ${isSaving ? "pointer-events-none opacity-60" : ""}`}
+                          >
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={handleFlyerChange}
+                              disabled={isSaving}
+                            />
+                            Subir imagen
+                          </label>
+                          {flyerPreview && (
+                            <button
+                              type="button"
+                              onClick={handleFlyerRemove}
+                              className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground transition hover:border-destructive hover:text-destructive disabled:opacity-60"
+                              disabled={isSaving}
+                            >
+                              Quitar flyer
+                            </button>
+                          )}
+                        </div>
+                        {flyerError && <p className="text-xs text-destructive">{flyerError}</p>}
+                        <p className="text-xs text-muted-foreground">
+                          Recomendación: usa un archivo horizontal (mínimo 1280x720 px). La imagen se guarda en la carpeta
+                          <span className="font-mono text-foreground"> flyers/</span> del proyecto para mostrarla como fondo en la página del curso.
+                        </p>
+                      </div>
                     </div>
                   </div>
                   <div>
