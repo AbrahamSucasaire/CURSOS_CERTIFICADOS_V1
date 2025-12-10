@@ -345,9 +345,9 @@ INSERT INTO public."Certificate" (
   id, "studentName", dni, "courseName", "completionDate", "certificateNumber", status,
   "courseId", "createdAt", "updatedAt"
 ) VALUES
-  ('cmi2o6b6-0000-4b59-a5c7-4k7q6bt00000', 'Juan García', '12345678', 'Fundamentos de Desarrollo Web', '2024-03-15', 'CERT-2024-001', 'VERIFIED', 1, '2025-11-17 04:53:49+00', '2025-11-17 04:53:49+00'),
-  ('cmi2o6b6-0001-4b59-ac7q-j2xqm000000', 'María López', '87654321', 'Masterclass de Diseño UI/UX', '2024-02-20', 'CERT-2024-002', 'VERIFIED', 2, '2025-11-17 04:53:49+00', '2025-11-17 04:53:49+00'),
-  ('cmi2o6b7-0002-4b59-b0je-kmogv000000', 'Carlos Rodríguez', '11223344', 'Esenciales de Analítica de Datos', '2024-01-10', 'CERT-2024-003', 'VERIFIED', 3, '2025-11-17 04:53:49+00', '2025-11-17 04:53:49+00');
+  ('00000000-0000-0000-0000-000000000001', 'Juan García', '12345678', 'Fundamentos de Desarrollo Web', '2024-03-15', 'CERT-2024-001', 'VERIFIED', 1, '2025-11-17 04:53:49+00', '2025-11-17 04:53:49+00'),
+  ('00000000-0000-0000-0000-000000000002', 'María López', '87654321', 'Masterclass de Diseño UI/UX', '2024-02-20', 'CERT-2024-002', 'VERIFIED', 2, '2025-11-17 04:53:49+00', '2025-11-17 04:53:49+00'),
+  ('00000000-0000-0000-0000-000000000003', 'Carlos Rodríguez', '11223344', 'Esenciales de Analítica de Datos', '2024-01-10', 'CERT-2024-003', 'VERIFIED', 3, '2025-11-17 04:53:49+00', '2025-11-17 04:53:49+00');
 
 -- Ajustar secuencias después de inserciones manuales
 SELECT setval(pg_get_serial_sequence('public.users','id'), COALESCE((SELECT MAX(id) FROM public.users), 0));

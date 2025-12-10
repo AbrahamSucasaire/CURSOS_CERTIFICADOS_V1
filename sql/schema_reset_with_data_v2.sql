@@ -353,9 +353,10 @@ INSERT INTO Certificate (
   id, studentName, dni, courseName, completionDate, certificateNumber, status,
   courseId, createdAt, updatedAt
 ) VALUES
-  ('cmi2o6b6n0000w59ks4k7q6bt', 'Juan García', '12345678', 'Fundamentos de Desarrollo Web', '2024-03-15', 'CERT-2024-001', 'VERIFIED', 1, '2025-11-17 04:53:49', '2025-11-17 04:53:49'),
-  ('cmi2o6b6u0001w59kc7qj2xqm', 'María López', '87654321', 'Masterclass de Diseño UI/UX', '2024-02-20', 'CERT-2024-002', 'VERIFIED', 2, '2025-11-17 04:53:49', '2025-11-17 04:53:49'),
-  ('cmi2o6b710002w59k0jekmogv', 'Carlos Rodríguez', '11223344', 'Esenciales de Analítica de Datos', '2024-01-10', 'CERT-2024-003', 'VERIFIED', 3, '2025-11-17 04:53:49', '2025-11-17 04:53:49');
+  ('00000000-0000-0000-0000-000000000001', 'Juan García', '12345678', 'Fundamentos de Desarrollo Web', '2024-03-15', 'CERT-2024-001', 'VERIFIED', 1, '2025-11-17 04:53:49', '2025-11-17 04:53:49'),
+  ('00000000-0000-0000-0000-000000000002', 'María López', '87654321', 'Masterclass de Diseño UI/UX', '2024-02-20', 'CERT-2024-002', 'VERIFIED', 2, '2025-11-17 04:53:49', '2025-11-17 04:53:49'),
+  ('00000000-0000-0000-0000-000000000003', 'Carlos Rodríguez', '11223344', 'Esenciales de Analítica de Datos', '2024-01-10', 'CERT-2024-003', 'VERIFIED', 3, '2025-11-17 04:53:49', '2025-11-17 04:53:49');
+
 
 -- =============================================================================
 -- 9) Normalización final de categorías y contadores
