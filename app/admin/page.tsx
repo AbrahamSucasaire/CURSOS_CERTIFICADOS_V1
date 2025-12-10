@@ -7,20 +7,32 @@ import { useAuth } from "@/context/auth-context"
 import { useLanguage } from "@/context/language-context"
 import LoginModal from "@/components/login-modal"
 import EditCourseModal from "@/components/edit-course-modal"
+import type { CoursePayload, CourseDetailPayload } from "@/lib/course-transformers"
+
+type LevelCode = "BEGINNER" | "INTERMEDIATE" | "ADVANCED"
+type StatusCode = "ACTIVE" | "DRAFT" | "ARCHIVED"
 
 interface AdminCourse {
   id: string
+  slug: string
   title: string
   category: string
+  categoryId: string | null
   instructor: string
-  description?: string
-  level?: string
-  duration?: string
-  price?: number
+  instructorId: string
+  instructorBio: string
+  instructorExperience: string[]
+  description: string
+  level: string
+  levelCode: LevelCode
+  duration: string
+  price: number
   students: number
   revenue: number
   status: "active" | "draft" | "archived"
+  statusCode: StatusCode
   createdAt: string
+  scheduledAt: string | null
   sections?: Array<{
     id: number
     name: string
@@ -29,10 +41,74 @@ interface AdminCourse {
   }>
 }
 
+type ApiCourse = CoursePayload | CourseDetailPayload
+
+const LEVEL_LABEL_TO_CODE: Record<string, LevelCode> = {
+  PRINCIPIANTE: "BEGINNER",
+  BEGINNER: "BEGINNER",
+  INTERMEDIO: "INTERMEDIATE",
+  INTERMEDIATE: "INTERMEDIATE",
+  AVANZADO: "ADVANCED",
+  ADVANCED: "ADVANCED",
+}
+
+const resolveLevelCode = (label?: string): LevelCode => {
+  if (!label) return "BEGINNER"
+  const normalized = label.trim().toUpperCase()
+  return LEVEL_LABEL_TO_CODE[normalized] ?? "BEGINNER"
+}
+
+const resolveStatusCode = (value?: string): StatusCode => {
+  if (!value) return "DRAFT"
+  const normalized = value.trim().toUpperCase()
+  return normalized === "ACTIVE" || normalized === "DRAFT" || normalized === "ARCHIVED" ? (normalized as StatusCode) : "DRAFT"
+}
+
+const mapCoursePayloadToAdmin = (course: ApiCourse): AdminCourse => {
+  const priceValue = Number(course.price ?? 0)
+  const price = Number.isFinite(priceValue) ? priceValue : 0
+
+  const studentValue = Number(course.students ?? 0)
+  const students = Number.isFinite(studentValue) ? studentValue : 0
+
+  const revenueValue = Number(course.revenue ?? price * students)
+  const fallbackRevenue = Number.isFinite(revenueValue) ? revenueValue : 0
+  const derivedRevenue = price * students
+  const revenue = Number.isFinite(derivedRevenue) ? derivedRevenue : fallbackRevenue
+  const statusCode = resolveStatusCode(course.status)
+  const statusLower = statusCode.toLowerCase() as AdminCourse["status"]
+  const instructorPayload = course?.instructor
+  const instructorExperience = Array.isArray(instructorPayload?.experience) ? instructorPayload.experience : []
+  return {
+    id: String(course.id),
+    slug: course.slug,
+    title: course.title,
+    category: course.category ?? "",
+    categoryId: course.categoryId != null ? String(course.categoryId) : null,
+    instructor: instructorPayload?.name ?? "",
+    instructorId: instructorPayload?.id != null ? String(instructorPayload.id) : "",
+    instructorBio: instructorPayload?.bio ?? "",
+    instructorExperience,
+    description: course.description ?? "",
+    level: course.level ?? "",
+    levelCode: resolveLevelCode(course.level),
+    duration: course.duration ?? "",
+    price,
+    students,
+    revenue,
+    status: statusLower as AdminCourse["status"],
+    statusCode,
+    createdAt: new Date(course.createdAt ?? Date.now()).toISOString(),
+    scheduledAt: course.scheduledAt ?? null,
+    sections: Array.isArray(course.sections) ? course.sections : [],
+  }
+}
+
 export default function AdminDashboard() {
   const { isLoggedIn, isLoading: authLoading } = useAuth()
   const { t, language } = useLanguage()
   const [courses, setCourses] = useState<AdminCourse[]>([])
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([])
   const [searchTerm, setSearchTerm] = useState("")
   const [filterStatus, setFilterStatus] = useState<"all" | "active" | "draft" | "archived">("all")
   const [showLoginModal, setShowLoginModal] = useState(false)
@@ -60,6 +136,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!isLoggedIn) {
       setCourses([])
+      setCategories([])
       return
     }
 
@@ -80,31 +157,15 @@ export default function AdminDashboard() {
 
         if (isCancelled) return
 
-        const mappedCourses: AdminCourse[] = (data?.courses ?? []).map((course: any) => {
-          const normalizedPrice = typeof course.price === "number" ? course.price : Number(course.price ?? 0)
-          const normalizedStudents =
-            typeof course.students === "number" ? course.students : Number(course.students ?? 0)
-          const fallbackRevenue =
-            typeof course.revenue === "number" ? course.revenue : Number(course.revenue ?? 0)
-          const derivedRevenue = normalizedPrice * normalizedStudents
+        const categoryList = Array.isArray(data?.categories)
+          ? data.categories.map((category: any) => ({ id: String(category.id), name: category.name }))
+          : []
 
-          return {
-            id: String(course.id),
-            title: course.title,
-            category: course.category,
-            instructor: course?.instructor?.name ?? "",
-            description: course.description,
-            level: course.level,
-            duration: course.duration,
-            price: normalizedPrice,
-            students: normalizedStudents,
-            revenue: Number.isFinite(derivedRevenue) ? derivedRevenue : fallbackRevenue,
-            status: (course.status ?? "draft") as AdminCourse["status"],
-            createdAt: course.createdAt,
-            sections: Array.isArray(course.sections) ? course.sections : [],
-          }
-        })
+        const mappedCourses: AdminCourse[] = (data?.courses ?? []).map((course: ApiCourse) =>
+          mapCoursePayloadToAdmin(course),
+        )
 
+        setCategories(categoryList)
         setCourses(mappedCourses)
       } catch (error) {
         console.error("[admin] loadCourses", error)
@@ -180,22 +241,10 @@ export default function AdminDashboard() {
     setShowEditModal(true)
   }
 
-  const handleSaveCourse = (updatedData: any) => {
-    if (editingCourse) {
-      setCourses(
-        courses.map((c) =>
-          c.id === editingCourse.id
-            ? {
-                ...c,
-                title: updatedData.title,
-                category: updatedData.category,
-                instructor: updatedData.instructor,
-                status: updatedData.status,
-              }
-            : c,
-        ),
-      )
-    }
+  const handleSaveCourse = (updatedCourse: ApiCourse) => {
+    const mapped = mapCoursePayloadToAdmin(updatedCourse)
+    setCourses((prev) => prev.map((course) => (course.id === mapped.id ? mapped : course)))
+    setEditingCourse(mapped)
   }
 
   return (
@@ -373,6 +422,7 @@ export default function AdminDashboard() {
           isOpen={showEditModal}
           onClose={() => setShowEditModal(false)}
           course={editingCourse}
+          categories={categories}
           onSave={handleSaveCourse}
         />
       )}

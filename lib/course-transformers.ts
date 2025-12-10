@@ -83,6 +83,7 @@ export type CourseRow = {
   instructorPhoto: string | null
   price: number
   duration: string
+  scheduledAt: Date | string | null
   revenue: number
   status: keyof typeof statusMap
   createdAt: Date | string
@@ -123,6 +124,7 @@ export type CoursePayload = {
   slug: string
   title: string
   category: string
+  categoryId: string | null
   description: string
   level: string
   students: number
@@ -132,6 +134,7 @@ export type CoursePayload = {
   instructor: InstructorPayload
   price: number
   duration: string
+  scheduledAt: string | null
   revenue: number
   status: string
   createdAt: string
@@ -205,6 +208,12 @@ export function toCoursePayload(
   const fallbackRevenue = normalizeNumber(course.revenue)
   const computedRevenue = normalizedPrice * studentCount
   const revenue = Number.isFinite(computedRevenue) ? computedRevenue : fallbackRevenue
+  let scheduledAt: string | null = null
+
+  if (course.scheduledAt) {
+    const parsed = course.scheduledAt instanceof Date ? course.scheduledAt : new Date(course.scheduledAt)
+    scheduledAt = Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+  }
 
   const sections = (options.sections ?? [])
     .filter((section) => String(section.courseId) === String(course.id))
@@ -221,9 +230,10 @@ export function toCoursePayload(
     slug: course.slug,
     title: course.title,
     category: course.category,
+    categoryId: course.categoryId != null ? String(course.categoryId) : null,
     description: course.description,
     level: levelMap[course.level],
-  students: studentCount,
+    students: studentCount,
     rating: Number(course.rating),
     // use an explicit color when provided, otherwise pick one deterministically from the palette
     color: pickCourseColor(course.color, course.slug ?? course.id),
@@ -237,6 +247,7 @@ export function toCoursePayload(
     },
     price: normalizedPrice,
     duration: course.duration,
+    scheduledAt,
     revenue,
     status: statusMap[course.status],
     createdAt: new Date(course.createdAt).toISOString(),

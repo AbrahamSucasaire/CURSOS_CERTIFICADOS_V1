@@ -14,6 +14,7 @@ import { deleteStoredFile, isBase64Image, saveBase64Image } from "@/lib/file-sto
 const LEVEL_VALUES = ["BEGINNER", "INTERMEDIATE", "ADVANCED"] as const
 const STATUS_VALUES = ["ACTIVE", "DRAFT", "ARCHIVED"] as const
 const INSTRUCTOR_PHOTO_DIRECTORY = "uploads/instructors"
+const DATETIME_WITH_SECONDS_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/
 
 const sanitizeNumber = (value: number | undefined, fallback = 0) => {
   if (value === undefined) {
@@ -23,6 +24,36 @@ const sanitizeNumber = (value: number | undefined, fallback = 0) => {
     return fallback
   }
   return value
+}
+
+const normalizeScheduledAtInput = (value: string | Date | null | undefined) => {
+  if (value == null) {
+    return null
+  }
+
+  if (value instanceof Date) {
+    return value.toISOString().slice(0, 19).replace("T", " ")
+  }
+
+  const trimmed = value.trim()
+  if (!trimmed.length) {
+    return null
+  }
+
+  const candidate = trimmed.replace("T", " ")
+
+  if (DATETIME_WITH_SECONDS_REGEX.test(candidate)) {
+    return candidate.length === 16 ? `${candidate}:00` : candidate
+  }
+
+  const normalized = trimmed.includes("T") ? trimmed : trimmed.replace(" ", "T")
+  const parsed = new Date(normalized)
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new HttpError(400, "invalid_scheduled_at")
+  }
+
+  return parsed.toISOString().slice(0, 19).replace("T", " ")
 }
 
 const ExperienceInputSchema = z
@@ -81,6 +112,7 @@ const CourseBaseSchema = z.object({
   sections: z.array(SectionInputSchema).optional(),
   price: z.number({ invalid_type_error: "price_must_be_number" }).min(0),
   duration: z.string().trim().min(1, "duration_required"),
+  scheduledAt: z.union([z.date(), z.string().trim().min(1)]).optional().nullable(),
   status: z
     .string()
     .trim()
@@ -118,6 +150,7 @@ const COURSE_SELECT = `SELECT c.id,
               i.photo AS instructorPhoto,
               c.price,
               c.duration,
+              c.scheduledAt,
               c.revenue,
               c.status,
               c.createdAt,
@@ -251,10 +284,11 @@ export async function POST(request: NextRequest) {
       const price = sanitizeNumber(payload.price, 0)
       const rating = sanitizeNumber(payload.rating, 0)
       const revenue = sanitizeNumber(payload.revenue, Number((price * students).toFixed(2)))
+      const scheduledAt = normalizeScheduledAtInput(payload.scheduledAt ?? null)
 
       const courseResult = await execute(
-        `INSERT INTO Course (slug, title, category, categoryId, description, level, students, rating, color, icon, instructorId, price, duration, revenue, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO Course (slug, title, category, categoryId, description, level, students, rating, color, icon, instructorId, price, duration, scheduledAt, revenue, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           slug,
           payload.title,
@@ -269,6 +303,7 @@ export async function POST(request: NextRequest) {
           instructorId,
           price,
           payload.duration,
+          scheduledAt,
           revenue,
           payload.status ?? "DRAFT",
         ],

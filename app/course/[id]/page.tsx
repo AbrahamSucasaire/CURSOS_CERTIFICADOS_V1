@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
-import { ChevronLeft, BookOpen, Clock, Users, Star } from "lucide-react"
+import { ChevronLeft, BookOpen, Clock, Users, Star, CalendarDays } from "lucide-react"
 import Footer from "@/components/footer"
 import { useLanguage } from "@/context/language-context"
 
@@ -31,6 +31,7 @@ interface CourseDetail {
   students: number
   price: number
   duration: string
+  scheduledAt: string | null
   level: string
   description: string
   sections: CourseSection[]
@@ -66,6 +67,31 @@ export default function CoursePage() {
   )
 
   const formatCurrency = (value: number) => currencyFormatter.format(value)
+
+  const dateTimeFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(language === "es" ? "es-PE" : "en-US", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    [language],
+  )
+
+  const formatSchedule = (value: string | null) => {
+    if (!value) {
+      return language === "es" ? "Fecha por confirmar" : "Schedule to be confirmed"
+    }
+
+    const normalized = value.includes("T") ? value : value.replace(" ", "T")
+    const date = new Date(normalized)
+    if (Number.isNaN(date.getTime())) {
+      return language === "es" ? "Fecha no disponible" : "Schedule unavailable"
+    }
+
+    return dateTimeFormatter.format(date)
+  }
+
+  const scheduleCardLabel = language === "es" ? "Inicio programado" : "Scheduled start"
 
   const parseNumber = (value: unknown, defaultValue = 0) => {
     const numericValue = typeof value === "number" ? value : Number(value ?? 0)
@@ -108,6 +134,7 @@ export default function CoursePage() {
               },
               description: data.course.description ?? "",
               duration: data.course.duration ?? "",
+              scheduledAt: data.course.scheduledAt ?? null,
               level: data.course.level ?? "",
               sections: Array.isArray(data.course.sections) ? data.course.sections : [],
               rating: parseNumber(data.course.rating),
@@ -179,7 +206,7 @@ export default function CoursePage() {
 
         {/* Course Info */}
         <div className="max-w-4xl mx-auto px-4 md:px-8 py-12">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-12">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-6 mb-12">
             <div className="bg-card rounded-lg p-4 border border-border text-center">
               <div className="flex items-center justify-center mb-2">
                 <Star className="w-5 h-5 text-yellow-500" />
@@ -200,6 +227,13 @@ export default function CoursePage() {
               </div>
               <p className="text-2xl font-bold text-foreground">{course.duration || t("course.flexibleSchedule")}</p>
               <p className="text-sm text-muted-foreground">{t("course.duration")}</p>
+            </div>
+            <div className="bg-card rounded-lg p-4 border border-border text-center">
+              <div className="flex items-center justify-center mb-2">
+                <CalendarDays className="w-5 h-5 text-secondary" />
+              </div>
+              <p className="text-xl font-semibold text-foreground">{formatSchedule(course.scheduledAt)}</p>
+              <p className="text-sm text-muted-foreground">{scheduleCardLabel}</p>
             </div>
             <div className="bg-card rounded-lg p-4 border border-border text-center">
               <div className="flex items-center justify-center mb-2">

@@ -1,8 +1,39 @@
 "use client"
 
-import type React from "react"
-import { useEffect, useState } from "react"
-import { X, Plus, Trash2 } from "lucide-react"
+import { useEffect, useState, type ChangeEvent } from "react"
+import { BookOpenCheck, Info, Plus, Trash2, UserCircle, UsersRound, X } from "lucide-react"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { CourseDetailPayload, CoursePayload } from "@/lib/course-transformers"
+
+type LevelCode = "BEGINNER" | "INTERMEDIATE" | "ADVANCED"
+type StatusCode = "ACTIVE" | "DRAFT" | "ARCHIVED"
+type ApiCourse = CoursePayload | CourseDetailPayload
+
+interface CategoryOption {
+  id: string
+  name: string
+}
+
+interface CourseForEdit {
+  id: string
+  slug: string
+  title: string
+  category: string
+  categoryId: string | null
+  instructor: string
+  instructorId: string
+  instructorBio: string
+  instructorExperience: string[]
+  description: string
+  level: string
+  levelCode: LevelCode
+  duration: string
+  price: number
+  students: number
+  status: "active" | "draft" | "archived"
+  statusCode: StatusCode
+  scheduledAt: string | null
+}
 
 interface Student {
   id: string
@@ -10,55 +41,112 @@ interface Student {
   email: string
   enrolledDate: string
   progress: number
-  isPersisted?: boolean
 }
 
 interface EditCourseModalProps {
   isOpen: boolean
   onClose: () => void
-  course: {
-    id: string
-    title: string
-    category: string
-    instructor: string
-    description?: string
-    price?: number
-    level?: string
-    duration?: string
-    status: "active" | "draft" | "archived"
-  }
-  onSave: (updatedCourse: any) => void
+  course: CourseForEdit
+  categories: CategoryOption[]
+  onSave: (updatedCourse: ApiCourse) => void
 }
 
-export default function EditCourseModal({ isOpen, onClose, course, onSave }: EditCourseModalProps) {
-  const [formData, setFormData] = useState({
-    title: course.title,
-    category: course.category,
-    instructor: course.instructor,
-    description: course.description || "",
-    price: course.price || 0,
-    level: course.level || "Beginner",
-    duration: course.duration || "8 weeks",
-    status: course.status,
-  })
+type FormState = {
+  title: string
+  category: string
+  categoryId: string | null
+  description: string
+  price: number
+  level: LevelCode
+  duration: string
+  scheduledAt: string
+  status: StatusCode
+}
 
+type InstructorFormState = {
+  name: string
+  bio: string
+  experienceItems: string[]
+}
+
+const LEVEL_OPTIONS: Array<{ value: LevelCode; label: string }> = [
+  { value: "BEGINNER", label: "Principiante" },
+  { value: "INTERMEDIATE", label: "Intermedio" },
+  { value: "ADVANCED", label: "Avanzado" },
+]
+
+const STATUS_OPTIONS: Array<{ value: StatusCode; label: string }> = [
+  { value: "ACTIVE", label: "Activo" },
+  { value: "DRAFT", label: "Borrador" },
+  { value: "ARCHIVED", label: "Archivado" },
+]
+
+const toDateTimeLocalValue = (value: string | null | undefined): string => {
+  if (!value) {
+    return ""
+  }
+
+  const normalized = value.includes("T") ? value : value.replace(" ", "T")
+  const date = new Date(normalized)
+  if (Number.isNaN(date.getTime())) {
+    return ""
+  }
+
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  const hours = String(date.getHours()).padStart(2, "0")
+  const minutes = String(date.getMinutes()).padStart(2, "0")
+
+  return `${year}-${month}-${day}T${hours}:${minutes}`
+}
+
+const buildInstructorState = (course: CourseForEdit): InstructorFormState => {
+  const experienceItems = Array.isArray(course.instructorExperience)
+    ? course.instructorExperience.filter((item) => typeof item === "string" && item.trim().length > 0)
+    : []
+
+  return {
+    name: course.instructor ?? "",
+    bio: course.instructorBio ?? "",
+    experienceItems: experienceItems.length > 0 ? experienceItems : [""],
+  }
+}
+
+function buildFormState(course: CourseForEdit): FormState {
+  return {
+    title: course.title ?? "",
+    category: course.category ?? "",
+    categoryId: course.categoryId ?? null,
+    description: course.description ?? "",
+    price: Number.isFinite(course.price) ? course.price : 0,
+    level: course.levelCode ?? "BEGINNER",
+    duration: course.duration ?? "",
+    scheduledAt: toDateTimeLocalValue(course.scheduledAt),
+    status: course.statusCode ?? "DRAFT",
+  }
+}
+
+export default function EditCourseModal({
+  isOpen,
+  onClose,
+  course,
+  categories,
+  onSave,
+}: EditCourseModalProps) {
+  const [activeTab, setActiveTab] = useState<"course" | "instructor" | "students">("course")
+  const [formData, setFormData] = useState<FormState>(buildFormState(course))
+  const [instructorData, setInstructorData] = useState<InstructorFormState>(buildInstructorState(course))
   const [students, setStudents] = useState<Student[]>([])
-  const [newStudent, setNewStudent] = useState({ name: "", email: "" })
-  const [showStudentForm, setShowStudentForm] = useState(false)
   const [isLoadingStudents, setIsLoadingStudents] = useState(false)
   const [studentsError, setStudentsError] = useState<string | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   useEffect(() => {
-    setFormData({
-      title: course.title,
-      category: course.category,
-      instructor: course.instructor,
-      description: course.description || "",
-      price: course.price || 0,
-      level: course.level || "Beginner",
-      duration: course.duration || "8 weeks",
-      status: course.status,
-    })
+    setFormData(buildFormState(course))
+    setInstructorData(buildInstructorState(course))
+    setActiveTab("course")
   }, [course])
 
   useEffect(() => {
@@ -94,13 +182,12 @@ export default function EditCourseModal({ isOpen, onClose, course, onSave }: Edi
             email: enrollment.email,
             enrolledDate: (enrollment.enrolledAt ?? "").split("T")[0] || "",
             progress: Number(enrollment.progress ?? 0),
-            isPersisted: true,
           })),
         )
       } catch (error) {
         console.error("[EditCourseModal] Unable to load students", error)
         if (!cancelled) {
-          setStudentsError("Unable to load students for this course.")
+          setStudentsError("No se pudieron cargar los estudiantes inscritos.")
           setStudents([])
         }
       } finally {
@@ -119,278 +206,503 @@ export default function EditCourseModal({ isOpen, onClose, course, onSave }: Edi
 
   if (!isOpen) return null
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    const { name, value } = e.target
+  const handleTextChange = (name: keyof FormState) =>
+    (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+      const value = event.target.value
+      setFormData((prev) => ({
+        ...prev,
+        [name]: name === "price" ? (Number.isFinite(Number(value)) ? Number(value) : 0) : value,
+      }))
+    }
+
+  const handleCategoryIdChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const nextId = event.target.value || null
+    const matched = nextId ? categories.find((category) => category.id === nextId) : undefined
     setFormData((prev) => ({
       ...prev,
-      [name]: value,
+      categoryId: nextId,
+      category: matched?.name ?? prev.category,
     }))
   }
 
-  const handleAddStudent = () => {
-    if (newStudent.name && newStudent.email) {
-      setStudents([
-        ...students,
-        {
-          id: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `temp-${Date.now()}`,
-          name: newStudent.name,
-          email: newStudent.email,
-          enrolledDate: new Date().toISOString().split("T")[0],
-          progress: 0,
-        },
-      ])
-      setNewStudent({ name: "", email: "" })
-      setShowStudentForm(false)
+  const handleInstructorTextChange = (name: "name" | "bio") =>
+    (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const value = event.target.value
+      setInstructorData((prev) => ({
+        ...prev,
+        [name]: value,
+      }))
     }
-  }
 
-  const handleRemoveStudent = (id: string) => {
-    setStudents(students.filter((s) => s.id !== id))
-  }
-
-  const handleSave = () => {
-    onSave({
-      ...formData,
-      students: students.map(({ isPersisted, ...student }) => student),
+  const handleExperienceItemChange = (index: number) => (event: ChangeEvent<HTMLInputElement>) => {
+    const value = event.target.value
+    setInstructorData((prev) => {
+      const nextExperience = [...prev.experienceItems]
+      nextExperience[index] = value
+      return {
+        ...prev,
+        experienceItems: nextExperience.length > 0 ? nextExperience : [""],
+      }
     })
-    onClose()
+  }
+
+  const addExperienceItem = () => {
+    setInstructorData((prev) => ({
+      ...prev,
+      experienceItems: [...prev.experienceItems, ""],
+    }))
+  }
+
+  const removeExperienceItem = (index: number) => {
+    setInstructorData((prev) => {
+      const nextExperience = prev.experienceItems.filter((_, itemIndex) => itemIndex !== index)
+      return {
+        ...prev,
+        experienceItems: nextExperience.length > 0 ? nextExperience : [""],
+      }
+    })
+  }
+
+  const handleSave = async () => {
+    setIsSaving(true)
+    setSaveError(null)
+
+    try {
+      const safePrice = Number.isFinite(formData.price) ? formData.price : 0
+      const payload: Record<string, unknown> = {
+        title: formData.title.trim(),
+        category: formData.category.trim(),
+        categoryId: formData.categoryId ? Number(formData.categoryId) : null,
+        description: formData.description.trim(),
+        level: formData.level,
+        price: safePrice,
+        duration: formData.duration.trim(),
+        scheduledAt: formData.scheduledAt ? formData.scheduledAt : null,
+        status: formData.status,
+      }
+
+      const trimmedInstructorName = instructorData.name.trim()
+      const trimmedInstructorBio = instructorData.bio.trim()
+      const experienceItems = instructorData.experienceItems
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+
+      payload.instructor = {
+        name: trimmedInstructorName,
+        bio: trimmedInstructorBio,
+        experience: experienceItems,
+      }
+
+      const response = await fetch(`/api/courses/${course.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => null)
+        const message = errorBody?.message ?? "No se pudo guardar el curso."
+        throw new Error(message)
+      }
+
+      const data = await response.json()
+
+      if (!data?.course) {
+        throw new Error("La respuesta del servidor no es válida.")
+      }
+
+      onSave(data.course as ApiCourse)
+      onClose()
+    } catch (error: any) {
+      console.error("[EditCourseModal] Unable to save course", error)
+      setSaveError(error?.message ?? "No se pudo guardar el curso. Intenta nuevamente.")
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/50 z-40" onClick={onClose} />
+      <div className="fixed inset-0 bg-black/50 z-40" onClick={isSaving ? undefined : onClose} />
       <div className="fixed inset-0 z-50 overflow-y-auto flex items-start justify-center pt-8 px-4">
         <div className="bg-card border border-border rounded-lg shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-          {/* Header */}
           <div className="sticky top-0 bg-card border-b border-border px-6 py-4 flex items-center justify-between">
-            <h2 className="text-2xl font-bold text-foreground">Edit Course</h2>
+            <h2 className="text-2xl font-bold text-foreground">Editar curso</h2>
             <button
               onClick={onClose}
-              className="p-2 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-foreground"
+              className="p-2 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-foreground disabled:opacity-60"
+              disabled={isSaving}
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          <div className="p-6 space-y-8">
-            {/* Course Information Section */}
-            <div>
-              <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
-                <span className="w-1 h-6 bg-primary rounded" />
-                Course Information
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">Course Title</label>
-                  <input
-                    type="text"
-                    name="title"
-                    value={formData.title}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">Instructor</label>
-                  <input
-                    type="text"
-                    name="instructor"
-                    value={formData.instructor}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">Category</label>
-                  <input
-                    type="text"
-                    name="category"
-                    value={formData.category}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">Level</label>
-                  <select
-                    name="level"
-                    value={formData.level}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                  >
-                    <option>Beginner</option>
-                    <option>Intermediate</option>
-                    <option>Advanced</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">Price ($)</label>
-                  <input
-                    type="number"
-                    name="price"
-                    value={formData.price}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-2">Status</label>
-                  <select
-                    name="status"
-                    value={formData.status}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                  >
-                    <option value="active">Active</option>
-                    <option value="draft">Draft</option>
-                    <option value="archived">Archived</option>
-                  </select>
-                </div>
-              </div>
-              <div className="mt-4">
-                <label className="block text-sm font-medium text-foreground mb-2">Description</label>
-                <textarea
-                  name="description"
-                  value={formData.description}
-                  onChange={handleInputChange}
-                  rows={4}
-                  className="w-full px-4 py-2 bg-background border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </div>
-            </div>
+          <div className="p-6 pb-36 space-y-6">
 
-            {/* Students Management Section */}
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                  <span className="w-1 h-6 bg-accent rounded" />
-                  Students Enrolled ({students.length})
-                </h3>
-                {!showStudentForm && (
-                  <button
-                    onClick={() => setShowStudentForm(true)}
-                    className="inline-flex items-center gap-2 px-3 py-2 bg-accent text-accent-foreground rounded-lg font-semibold hover:bg-accent/90 transition-colors text-sm"
-                  >
-                    <Plus className="w-4 h-4" /> Add Student
-                  </button>
-                )}
-              </div>
-
-              {/* Add Student Form */}
-              {showStudentForm && (
-                <div className="mb-6 p-4 bg-background border border-border rounded-lg">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                    <input
-                      type="text"
-                      placeholder="Student Name"
-                      value={newStudent.name}
-                      onChange={(e) => setNewStudent({ ...newStudent, name: e.target.value })}
-                      className="px-4 py-2 bg-card border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-accent"
-                    />
-                    <input
-                      type="email"
-                      placeholder="Student Email"
-                      value={newStudent.email}
-                      onChange={(e) => setNewStudent({ ...newStudent, email: e.target.value })}
-                      className="px-4 py-2 bg-card border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-accent"
-                    />
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => setActiveTab(value as "course" | "instructor" | "students")}
+              className="space-y-6"
+            >
+              <TabsList className="grid w-full grid-cols-1 gap-2 bg-transparent md:grid-cols-3">
+                <TabsTrigger
+                  value="course"
+                  className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
+                >
+                  <BookOpenCheck className="h-5 w-5 text-primary" />
+                  <span className="text-base font-semibold text-foreground">Contenido del curso</span>
+                  {/* <span className="text-xs text-muted-foreground">Título, categoría, precio y horario programado.</span> */}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="instructor"
+                  className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
+                >
+                  <UserCircle className="h-5 w-5 text-primary" />
+                  <span className="text-base font-semibold text-foreground">Perfil del instructor</span>
+                  {/* <span className="text-xs text-muted-foreground">Actualiza nombre, biografía y logros destacados.</span> */}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="students"
+                  className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
+                >
+                  <UsersRound className="h-5 w-5 text-primary" />
+                  <span className="text-base font-semibold text-foreground">Personas inscritas</span>
+                  {/* <span className="text-xs text-muted-foreground">Consulta quiénes se han registrado al curso.</span> */}
+                </TabsTrigger>
+              </TabsList>
+              <p></p>
+              <TabsContent value="course" className="space-y-6">
+                <section className="space-y-6">
+                  <header>
+                    <h3 className="text-lg font-semibold text-foreground">Datos principales</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Completa la información tal como te gustaría verla publicada en la web.
+                    </p>
+                  </header>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Título del curso</label>
+                      <input
+                        type="text"
+                        name="title"
+                        placeholder="Ej. Taller de Storytelling para Redes"
+                        value={formData.title}
+                        onChange={handleTextChange("title")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">El título debe ser breve y fácil de recordar.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Categoría</label>
+                      <input
+                        type="text"
+                        name="category"
+                        placeholder="Ej. Comunicación Digital"
+                        value={formData.category}
+                        onChange={handleTextChange("category")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">Este texto se mostrará públicamente como etiqueta.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Categoría del catálogo</label>
+                      <select
+                        name="categoryId"
+                        value={formData.categoryId ?? ""}
+                        onChange={handleCategoryIdChange}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      >
+                        <option value="">Sincronizar con categoría existente</option>
+                        {categories.map((category) => (
+                          <option key={category.id} value={category.id}>
+                            {category.name}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">Elige una categoría del sistema para mantener el catálogo ordenado.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Nivel</label>
+                      <select
+                        name="level"
+                        value={formData.level}
+                        onChange={handleTextChange("level")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      >
+                        {LEVEL_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">Selecciona el nivel que mejor describa la experiencia previa necesaria.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Duración</label>
+                      <input
+                        type="text"
+                        name="duration"
+                        placeholder="Ej. 8 semanas (clases sabatinas)"
+                        value={formData.duration}
+                        onChange={handleTextChange("duration")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">Puedes describir frecuencia y modalidad en una sola frase.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Precio (S/)</label>
+                      <input
+                        type="number"
+                        name="price"
+                        min={0}
+                        step={0.01}
+                        placeholder="Ej. 149.90"
+                        value={formData.price}
+                        onChange={handleTextChange("price")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">Introduce el precio final que se mostrará en la página.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Estado</label>
+                      <select
+                        name="status"
+                        value={formData.status}
+                        onChange={handleTextChange("status")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      >
+                        {STATUS_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground"> Activo lo publica de inmediato; Borrador lo mantiene oculto.</p>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-2">Fecha y hora programada</label>
+                      <input
+                        type="datetime-local"
+                        name="scheduledAt"
+                        value={formData.scheduledAt}
+                        onChange={handleTextChange("scheduledAt")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Si todavía no hay fecha confirmada, deja este campo vacío y lo podrás completar más adelante.
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={handleAddStudent}
-                      className="px-4 py-2 bg-accent text-accent-foreground rounded-lg font-semibold hover:bg-accent/90 transition-colors"
-                    >
-                      Add
-                    </button>
-                    <button
-                      onClick={() => setShowStudentForm(false)}
-                      className="px-4 py-2 bg-background border border-border text-foreground rounded-lg font-semibold hover:bg-background/50 transition-colors"
-                    >
-                      Cancel
-                    </button>
+                  <div>
+                    <label className="block text-sm font-medium text-foreground mb-2">Descripción</label>
+                    <textarea
+                      name="description"
+                      placeholder="Describe el propósito del curso, a quién ayuda y qué resultados puede esperar la persona participante."
+                      value={formData.description}
+                      onChange={handleTextChange("description")}
+                      rows={5}
+                      className="w-full rounded-lg border border-border bg-background px-4 py-3 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                      disabled={isSaving}
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">Incluye máximo tres ideas clave en párrafos cortos.</p>
                   </div>
-                </div>
-              )}
+                </section>
 
-              {/* Students List */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-b border-border bg-background/50">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-foreground font-semibold">Student Name</th>
-                      <th className="px-4 py-3 text-left text-foreground font-semibold">Email</th>
-                      <th className="px-4 py-3 text-left text-foreground font-semibold">Enrolled Date</th>
-                      <th className="px-4 py-3 text-left text-foreground font-semibold">Progress</th>
-                      <th className="px-4 py-3 text-left text-foreground font-semibold">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {isLoadingStudents ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-muted-foreground">
-                          Loading students...
-                        </td>
-                      </tr>
-                    ) : studentsError ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-destructive">
-                          {studentsError}
-                        </td>
-                      </tr>
-                    ) : students.length > 0 ? (
-                      students.map((student) => (
-                        <tr key={student.id} className="border-b border-border hover:bg-background/50 transition-colors">
-                          <td className="px-4 py-3 text-foreground font-medium">{student.name}</td>
-                          <td className="px-4 py-3 text-muted-foreground">{student.email}</td>
-                          <td className="px-4 py-3 text-muted-foreground">{student.enrolledDate}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-2">
-                              <div className="w-16 h-2 bg-background rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-accent rounded-full transition-all"
-                                  style={{ width: `${student.progress}%` }}
-                                />
-                              </div>
-                              <span className="text-sm text-muted-foreground">{student.progress}%</span>
+                <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div className="rounded-lg border border-border bg-background p-4">
+                    <p className="text-xs text-muted-foreground">Estudiantes registrados</p>
+                    <p className="text-2xl font-semibold text-foreground">{students.length}</p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-background p-4">
+                    <p className="text-xs text-muted-foreground">Nivel actual</p>
+                    <p className="text-lg font-semibold text-foreground">
+                      {LEVEL_OPTIONS.find((option) => option.value === formData.level)?.label ?? formData.level}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-background p-4">
+                    <p className="text-xs text-muted-foreground">Estado de publicación</p>
+                    <p className="text-lg font-semibold text-foreground">
+                      {STATUS_OPTIONS.find((option) => option.value === formData.status)?.label ?? formData.status}
+                    </p>
+                  </div>
+                </section>
+              </TabsContent>
+
+              <TabsContent value="instructor" className="space-y-6">
+                <section className="space-y-4">
+                  <header>
+                    <h3 className="text-lg font-semibold text-foreground">Presentación del instructor</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Mantén este texto cercano y profesional; ayudará a generar confianza en la audiencia.
+                    </p>
+                  </header>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="md:col-span-1">
+                      <label className="block text-sm font-medium text-foreground mb-2">Nombre completo</label>
+                      <input
+                        type="text"
+                        name="instructorName"
+                        placeholder="Ej. Laura Martínez"
+                        value={instructorData.name}
+                        onChange={handleInstructorTextChange("name")}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">Utiliza el nombre tal como se debe mostrar en certificados o diplomas.</p>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-foreground mb-2">Biografía</label>
+                      <textarea
+                        name="instructorBio"
+                        placeholder="Cuenta en pocas frases quién es la persona instructora, su experiencia principal y el enfoque que tendrá en el curso."
+                        value={instructorData.bio}
+                        onChange={handleInstructorTextChange("bio")}
+                        rows={5}
+                        className="w-full rounded-lg border border-border bg-background px-4 py-3 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        disabled={isSaving}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">Sugerencia: combina trayectoria, resultados y estilo de enseñanza.</p>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-foreground mb-2">Experiencia destacada</label>
+                      <div className="space-y-3">
+                        {instructorData.experienceItems.map((item, index) => (
+                          <div
+                            key={`experience-${index}`}
+                            className="flex flex-col gap-2 rounded-lg border border-border bg-background/80 p-3 sm:flex-row sm:items-center"
+                          >
+                            <div className="flex-1">
+                              <input
+                                type="text"
+                                name={`instructorExperience-${index}`}
+                                placeholder="Ej. Lideró proyectos de transformación digital en el sector público"
+                                value={item}
+                                onChange={handleExperienceItemChange(index)}
+                                className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                                disabled={isSaving}
+                              />
                             </div>
-                          </td>
-                          <td className="px-4 py-3">
                             <button
-                              onClick={() => handleRemoveStudent(student.id)}
-                              className="p-1.5 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-destructive"
+                              type="button"
+                              onClick={() => removeExperienceItem(index)}
+                              className="inline-flex items-center gap-1 self-start rounded-lg border border-border px-3 py-2 text-xs font-medium text-muted-foreground transition hover:border-destructive hover:text-destructive disabled:opacity-60"
+                              disabled={isSaving || instructorData.experienceItems.length === 1}
+                              aria-label={`Eliminar logro ${index + 1}`}
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="h-4 w-4" />
+                              Quitar
                             </button>
-                          </td>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={addExperienceItem}
+                          className="inline-flex items-center gap-2 rounded-lg border border-dashed border-border px-4 py-2 text-sm font-semibold text-foreground transition hover:border-primary hover:text-primary disabled:opacity-60"
+                          disabled={isSaving}
+                        >
+                          <Plus className="h-4 w-4" />
+                          Agregar logro
+                        </button>
+                      </div>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Escribe una idea concreta por tarjeta. El sitio mostrará cada entrada como viñeta en la página del curso.
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              </TabsContent>
+
+              <TabsContent value="students" className="space-y-4">
+                <section className="space-y-4">
+                  <header>
+                    <h3 className="text-lg font-semibold text-foreground">Personas inscritas ({students.length})</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Esta lista es de solo lectura. Si necesitas gestionar inscripciones, comunícate con soporte académico.
+                    </p>
+                  </header>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="w-full text-sm">
+                      <thead className="border-b border-border bg-background/70">
+                        <tr>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold">Nombre</th>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold">Email</th>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold">Fecha de inscripción</th>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold">Progreso</th>
                         </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-muted-foreground">
-                          No students enrolled yet.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                      </thead>
+                      <tbody>
+                        {isLoadingStudents ? (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
+                              Cargando estudiantes...
+                            </td>
+                          </tr>
+                        ) : studentsError ? (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-6 text-center text-destructive">
+                              {studentsError}
+                            </td>
+                          </tr>
+                        ) : students.length > 0 ? (
+                          students.map((student) => (
+                            <tr key={student.id} className="border-b border-border hover:bg-background/50 transition-colors">
+                              <td className="px-4 py-3 text-foreground font-medium">{student.name}</td>
+                              <td className="px-4 py-3 text-muted-foreground">{student.email}</td>
+                              <td className="px-4 py-3 text-muted-foreground">{student.enrolledDate}</td>
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-2">
+                                  <div className="h-2 w-24 overflow-hidden rounded-full bg-background">
+                                    <div
+                                      className="h-full rounded-full bg-accent transition-all"
+                                      style={{ width: `${student.progress}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-sm text-muted-foreground">{student.progress}%</span>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
+                              Aún no hay estudiantes inscritos.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </TabsContent>
+            </Tabs>
           </div>
 
-          {/* Footer */}
-          <div className="sticky bottom-0 bg-card border-t border-border px-6 py-4 flex items-center justify-end gap-4">
-            <button
-              onClick={onClose}
-              className="px-6 py-2 border border-border text-foreground rounded-lg font-semibold hover:bg-background transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleSave}
-              className="px-6 py-2 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors"
-            >
-              Save Changes
-            </button>
+          <div className="sticky bottom-0 bg-card border-t border-border px-6 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            {saveError && <p className="text-sm text-destructive">{saveError}</p>}
+            <div className="flex items-center gap-4 md:ml-auto">
+              <button
+                onClick={onClose}
+                className="px-6 py-2 border border-border text-foreground rounded-lg font-semibold hover:bg-background transition-colors disabled:opacity-60"
+                disabled={isSaving}
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleSave}
+                className="px-6 py-2 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors disabled:opacity-60"
+                disabled={isSaving}
+              >
+                {isSaving ? "Guardando..." : "Guardar cambios"}
+              </button>
+            </div>
           </div>
         </div>
       </div>

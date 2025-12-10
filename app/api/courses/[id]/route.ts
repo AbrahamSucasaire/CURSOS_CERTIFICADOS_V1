@@ -10,6 +10,38 @@ import {
 import { CourseUpdateSchema } from "../route"
 import { parseJsonBody, handleRouteError, HttpError, slugify, buildSuccessResponse } from "@/lib/api-utils"
 
+const DATETIME_WITH_SECONDS_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/
+
+const normalizeScheduledAtInput = (value: string | Date | null | undefined) => {
+  if (value == null) {
+    return null
+  }
+
+  if (value instanceof Date) {
+    return value.toISOString().slice(0, 19).replace("T", " ")
+  }
+
+  const trimmed = value.trim()
+  if (!trimmed.length) {
+    return null
+  }
+
+  const candidate = trimmed.replace("T", " ")
+
+  if (DATETIME_WITH_SECONDS_REGEX.test(candidate)) {
+    return candidate.length === 16 ? `${candidate}:00` : candidate
+  }
+
+  const normalized = trimmed.includes("T") ? trimmed : trimmed.replace(" ", "T")
+  const parsed = new Date(normalized)
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new HttpError(400, "invalid_scheduled_at")
+  }
+
+  return parsed.toISOString().slice(0, 19).replace("T", " ")
+}
+
 const COURSE_SELECT = `SELECT c.id,
               c.slug,
               c.title,
@@ -27,6 +59,7 @@ const COURSE_SELECT = `SELECT c.id,
               i.photo AS instructorPhoto,
               c.price,
               c.duration,
+              c.scheduledAt,
               c.revenue,
               c.status,
               c.createdAt,
@@ -95,11 +128,13 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
   const { id } = await params
 
   try {
-    await ensureCourse(id)
+    const currentCourse = await ensureCourse(id)
     const payload = await parseJsonBody(request, CourseUpdateSchema)
 
     const updates: string[] = []
     const values: unknown[] = []
+    let targetInstructorId =
+      currentCourse.instructorId != null ? Number(currentCourse.instructorId) : null
 
     if (payload.title !== undefined) {
       updates.push("title = ?")
@@ -162,6 +197,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     if (payload.instructorId !== undefined) {
       updates.push("instructorId = ?")
       values.push(payload.instructorId)
+      targetInstructorId = payload.instructorId != null ? Number(payload.instructorId) : null
     }
 
     if (payload.price !== undefined) {
@@ -174,6 +210,11 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       values.push(payload.duration)
     }
 
+    if (payload.scheduledAt !== undefined) {
+      updates.push("scheduledAt = ?")
+      values.push(normalizeScheduledAtInput(payload.scheduledAt ?? null))
+    }
+
     if (payload.status !== undefined) {
       updates.push("status = ?")
       values.push(payload.status)
@@ -184,13 +225,25 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       values.push(sanitizeNumber(payload.revenue, 0))
     }
 
-    if (updates.length === 0) {
+    if (updates.length > 0) {
+      values.push(id)
+      await execute(`UPDATE Course SET ${updates.join(", ")} WHERE id = ?`, values)
+    } else if (payload.instructor === undefined) {
       throw new HttpError(400, "no_fields_to_update")
     }
 
-    values.push(id)
+    if (payload.instructor) {
+      if (targetInstructorId == null || Number.isNaN(targetInstructorId)) {
+        throw new HttpError(400, "instructor_required")
+      }
 
-    await execute(`UPDATE Course SET ${updates.join(", ")} WHERE id = ?`, values)
+      const experienceJson = JSON.stringify(payload.instructor.experience ?? [])
+
+      await execute(
+        "UPDATE Instructor SET name = ?, bio = ?, experience = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?",
+        [payload.instructor.name, payload.instructor.bio, experienceJson, targetInstructorId],
+      )
+    }
 
     const course = await ensureCourse(id)
     const payloadResponse = await loadDetail(course)
