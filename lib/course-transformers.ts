@@ -118,6 +118,15 @@ export type EnrollmentRow = {
   progress: number
   courseId: Identifier
   createdAt: Date | string
+  dni: string
+  participantType: string
+  origin: string
+  groupType: string
+  paternalLastName: string
+  maternalLastName: string
+  firstNames: string
+  phone: string
+  hasPaid: number | boolean
 }
 
 export type CoursePayload = {
@@ -172,6 +181,15 @@ export type CourseDetailPayload = CoursePayload & {
     email: string
     enrolledAt: string
     progress: number
+    dni: string
+    participantType: string
+    origin: string
+    groupType: string
+    paternalLastName: string
+    maternalLastName: string
+    firstNames: string
+    phone: string
+    hasPaid: boolean
   }>
 }
 
@@ -287,6 +305,15 @@ export function toCoursePayload(
           email: enrollment.email,
           enrolledAt: new Date(enrollment.enrolledAt).toISOString(),
           progress: Number(enrollment.progress),
+          dni: enrollment.dni,
+          participantType: enrollment.participantType,
+          origin: enrollment.origin,
+          groupType: enrollment.groupType,
+          paternalLastName: enrollment.paternalLastName,
+          maternalLastName: enrollment.maternalLastName,
+          firstNames: enrollment.firstNames,
+          phone: enrollment.phone,
+          hasPaid: Boolean(enrollment.hasPaid),
         }))
 
       payload.students = payload.enrollments.length

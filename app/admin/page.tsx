@@ -1,8 +1,22 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import Link from "next/link"
-import { Plus, Edit2, Trash2, Search, Filter, ChevronLeft, Users, BookOpen, TrendingUp } from "lucide-react"
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  Search,
+  Filter,
+  ChevronLeft,
+  Users,
+  BookOpen,
+  TrendingUp,
+  Loader2,
+  X,
+  CheckCircle2,
+  Clock,
+} from "lucide-react"
 import { useAuth } from "@/context/auth-context"
 import { useLanguage } from "@/context/language-context"
 import LoginModal from "@/components/login-modal"
@@ -116,8 +130,21 @@ export default function AdminDashboard() {
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [editingCourse, setEditingCourse] = useState<AdminCourse | null>(null)
   const [showEditModal, setShowEditModal] = useState(false)
+  const [modalMode, setModalMode] = useState<"create" | "edit">("edit")
   const [isLoadingCourses, setIsLoadingCourses] = useState(false)
   const [loadError, setLoadError] = useState(false)
+  const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null)
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null)
+  const [selectedCourseDetail, setSelectedCourseDetail] = useState<CourseDetailPayload | null>(null)
+  const [isLoadingCourseDetail, setIsLoadingCourseDetail] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [detailReloadToken, setDetailReloadToken] = useState(0)
+  const detailSectionRef = useRef<HTMLDivElement | null>(null)
+
+  const selectedCourseSummary = useMemo(
+    () => (selectedCourseId ? courses.find((course) => course.id === selectedCourseId) ?? null : null),
+    [selectedCourseId, courses],
+  )
 
   const currencyLocale = language === "es" ? "es-PE" : "en-US"
   const currencyCode = language === "es" ? "PEN" : "USD"
@@ -135,10 +162,40 @@ export default function AdminDashboard() {
 
   const formatCurrency = (value: number) => currencyFormatter.format(value)
 
+  const formatNumber = (value: number) => {
+    if (!Number.isFinite(value)) {
+      return "0"
+    }
+    return value.toLocaleString(language === "es" ? "es-PE" : "en-US")
+  }
+
+  const dateFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(language === "es" ? "es-PE" : "en-US", {
+        dateStyle: "medium",
+      }),
+    [language],
+  )
+
+  const formatDate = (value: string | null | undefined) => {
+    if (!value) {
+      return "—"
+    }
+    const parsed = new Date(value)
+    if (Number.isNaN(parsed.getTime())) {
+      return "—"
+    }
+    return dateFormatter.format(parsed)
+  }
+
   useEffect(() => {
     if (!isLoggedIn) {
       setCourses([])
       setCategories([])
+      setSelectedCourseId(null)
+      setSelectedCourseDetail(null)
+      setDetailError(null)
+      setIsLoadingCourseDetail(false)
       return
     }
 
@@ -188,6 +245,97 @@ export default function AdminDashboard() {
     }
   }, [isLoggedIn])
 
+  useEffect(() => {
+    if (!selectedCourseId) {
+      setSelectedCourseDetail(null)
+      setDetailError(null)
+      setIsLoadingCourseDetail(false)
+      return
+    }
+
+    let isCancelled = false
+    const courseId = selectedCourseId
+
+    const loadCourseDetail = async () => {
+      setIsLoadingCourseDetail(true)
+      setDetailError(null)
+      setSelectedCourseDetail(null)
+
+      try {
+        const response = await fetch(`/api/courses/${courseId}`, { cache: "no-store" })
+        let body: any = null
+
+        try {
+          body = await response.json()
+        } catch (parseError) {
+          body = null
+        }
+
+        if (!response.ok) {
+          throw new Error(body?.message ?? `Failed to load course detail (${response.status})`)
+        }
+
+        const detail = body?.course as CourseDetailPayload | undefined
+        if (!detail) {
+          throw new Error("course_detail_missing")
+        }
+
+        if (isCancelled || selectedCourseId !== courseId) {
+          return
+        }
+
+        setSelectedCourseDetail(detail)
+
+        const mapped = mapCoursePayloadToAdmin(detail)
+        setCourses((prev) => {
+          const index = prev.findIndex((item) => item.id === mapped.id)
+          if (index === -1) {
+            return prev
+          }
+          const next = [...prev]
+          next[index] = mapped
+          return next
+        })
+      } catch (error) {
+        console.error("[admin] loadCourseDetail", error)
+        if (!isCancelled && selectedCourseId === courseId) {
+          setDetailError(error instanceof Error ? error.message : "unknown_error")
+        }
+      } finally {
+        if (!isCancelled && selectedCourseId === courseId) {
+          setIsLoadingCourseDetail(false)
+        }
+      }
+    }
+
+    loadCourseDetail()
+
+    return () => {
+      isCancelled = true
+    }
+  }, [selectedCourseId, detailReloadToken])
+
+  useEffect(() => {
+    if (!selectedCourseId) {
+      return
+    }
+
+    if (typeof window === "undefined") {
+      return
+    }
+
+    const isDesktop = window.matchMedia("(min-width: 1024px)").matches
+    if (isDesktop) {
+      return
+    }
+
+    const timeout = window.setTimeout(() => {
+      detailSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start", inline: "nearest" })
+    }, 120)
+
+    return () => window.clearTimeout(timeout)
+  }, [selectedCourseId, selectedCourseDetail, detailError, isLoadingCourseDetail])
+
   if (authLoading) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
@@ -234,19 +382,136 @@ export default function AdminDashboard() {
   const totalRevenue = courses.reduce((sum, course) => sum + course.revenue, 0)
   const activeCourses = courses.filter((c) => c.status === "active").length
 
-  const handleDelete = (id: string) => {
-    setCourses(courses.filter((course) => course.id !== id))
+  const handleCloseDetails = () => {
+    setSelectedCourseId(null)
+    setSelectedCourseDetail(null)
+    setDetailError(null)
+    setIsLoadingCourseDetail(false)
+  }
+
+  const reloadSelectedCourseDetail = () => {
+    if (selectedCourseId) {
+      setDetailReloadToken((token) => token + 1)
+    }
+  }
+
+  const handleSelectCourse = (course: AdminCourse) => {
+    if (selectedCourseId === course.id) {
+      handleCloseDetails()
+      return
+    }
+    setSelectedCourseId(course.id)
+  }
+
+  const handleDelete = async (id: string) => {
+    const courseToDelete = courses.find((course) => course.id === id)
+    if (!courseToDelete) {
+      return
+    }
+
+    const confirmed = window.confirm(
+      `¿Eliminar el curso "${courseToDelete.title}"? Esta acción no se puede deshacer.`,
+    )
+
+    if (!confirmed) {
+      return
+    }
+
+    setDeletingCourseId(id)
+
+    try {
+      const response = await fetch(`/api/courses/${id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+      })
+
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => null)
+        const message = errorBody?.message ?? "No se pudo eliminar el curso."
+        throw new Error(message)
+      }
+
+      setCourses((prev) => prev.filter((course) => course.id !== id))
+
+      if (selectedCourseId === id) {
+        handleCloseDetails()
+      }
+
+      if (editingCourse && editingCourse.id === id) {
+        setShowEditModal(false)
+        setModalMode("edit")
+        setEditingCourse(null)
+      }
+    } catch (error: any) {
+      console.error("[admin] deleteCourse", error)
+      window.alert(error?.message ?? "No se pudo eliminar el curso. Intenta nuevamente.")
+    } finally {
+      setDeletingCourseId(null)
+    }
   }
 
   const handleEdit = (course: AdminCourse) => {
     setEditingCourse(course)
+    setModalMode("edit")
     setShowEditModal(true)
   }
 
   const handleSaveCourse = (updatedCourse: ApiCourse) => {
     const mapped = mapCoursePayloadToAdmin(updatedCourse)
-    setCourses((prev) => prev.map((course) => (course.id === mapped.id ? mapped : course)))
+    setCourses((prev) => {
+      const existingIndex = prev.findIndex((course) => course.id === mapped.id)
+      if (existingIndex >= 0) {
+        const next = [...prev]
+        next[existingIndex] = mapped
+        return next
+      }
+      return [mapped, ...prev]
+    })
     setEditingCourse(mapped)
+
+    if (selectedCourseId === mapped.id) {
+      if ("enrollments" in updatedCourse && Array.isArray((updatedCourse as CourseDetailPayload).enrollments)) {
+        setSelectedCourseDetail(updatedCourse as CourseDetailPayload)
+      } else {
+        reloadSelectedCourseDetail()
+      }
+    }
+  }
+
+  const handleCreateCourse = () => {
+    const emptyCourse: AdminCourse = {
+      id: "new",
+      slug: "",
+      title: "",
+      category: "",
+      categoryId: null,
+      instructor: "",
+      instructorId: "",
+      instructorBio: "",
+      instructorExperience: [],
+      description: "",
+      level: "",
+      levelCode: "BEGINNER",
+      duration: "",
+      price: 0,
+      students: 0,
+      revenue: 0,
+      status: "draft",
+      statusCode: "DRAFT",
+      createdAt: new Date().toISOString(),
+      scheduledAt: null,
+      flyer: null,
+      sections: [],
+    }
+    setEditingCourse(emptyCourse)
+    setModalMode("create")
+    setShowEditModal(true)
+  }
+
+  const handleModalClose = () => {
+    setShowEditModal(false)
+    setModalMode("edit")
+    setEditingCourse(null)
   }
 
   return (

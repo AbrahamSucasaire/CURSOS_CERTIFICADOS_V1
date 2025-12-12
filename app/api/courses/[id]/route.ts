@@ -102,7 +102,7 @@ async function loadDetail(course: CourseRow) {
       [course.id],
     ),
     query<EnrollmentRow>(
-      "SELECT id, studentName, email, enrolledAt, progress, courseId, createdAt FROM CourseEnrollment WHERE courseId = ? ORDER BY enrolledAt DESC",
+      "SELECT id, studentName, email, enrolledAt, progress, courseId, createdAt, dni, participantType, origin, groupType, paternalLastName, maternalLastName, firstNames, phone, hasPaid FROM CourseEnrollment WHERE courseId = ? ORDER BY enrolledAt DESC",
       [course.id],
     ),
   ])
@@ -270,6 +270,24 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       await execute(`UPDATE Course SET ${updates.join(", ")} WHERE id = ?`, values)
     } else if (payload.instructor === undefined) {
       throw new HttpError(400, "no_fields_to_update")
+    }
+
+    if (payload.sections !== undefined) {
+      await execute("DELETE FROM CourseSection WHERE courseId = ?", [id])
+
+      if (payload.sections.length > 0) {
+        await Promise.all(
+          payload.sections.map((section, index) => {
+            const rawOrder = section.order ?? index + 1
+            const order = Math.max(1, Math.floor(sanitizeNumber(rawOrder, index + 1) ?? index + 1))
+            const lessons = Math.max(0, Math.floor(sanitizeNumber(section.lessons, 0) ?? 0))
+            return execute(
+              "INSERT INTO CourseSection (name, lessons, `order`, courseId) VALUES (?, ?, ?, ?)",
+              [section.name, lessons, order, id],
+            )
+          }),
+        )
+      }
     }
 
     if (payload.instructor) {

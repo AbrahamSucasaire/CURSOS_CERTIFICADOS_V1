@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import Image from "next/image"
 import { useParams } from "next/navigation"
 import { ChevronLeft, BookOpen, Clock, Users, Star, CalendarDays } from "lucide-react"
 import Footer from "@/components/footer"
+import EnrollModal from "@/components/enroll-modal"
 import { useLanguage } from "@/context/language-context"
 
 interface CourseSection {
@@ -39,6 +40,11 @@ interface CourseDetail {
   sections: CourseSection[]
 }
 
+const parseNumber = (value: unknown, defaultValue = 0) => {
+  const numericValue = typeof value === "number" ? value : Number(value ?? 0)
+  return Number.isFinite(numericValue) ? numericValue : defaultValue
+}
+
 export default function CoursePage() {
   const params = useParams<{ id?: string }>()
   const courseId = Array.isArray(params?.id) ? params?.id[0] : params?.id
@@ -46,6 +52,7 @@ export default function CoursePage() {
   const [course, setCourse] = useState<CourseDetail | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<"not-found" | null>(null)
+  const [showEnrollModal, setShowEnrollModal] = useState(false)
 
   const currencyLocale = language === "es" ? "es-PE" : "en-US"
   const currencyCode = language === "es" ? "PEN" : "USD"
@@ -95,12 +102,7 @@ export default function CoursePage() {
 
   const scheduleCardLabel = language === "es" ? "Inicio programado" : "Scheduled start"
 
-  const parseNumber = (value: unknown, defaultValue = 0) => {
-    const numericValue = typeof value === "number" ? value : Number(value ?? 0)
-    return Number.isFinite(numericValue) ? numericValue : defaultValue
-  }
-
-  useEffect(() => {
+  const loadCourse = useCallback(async () => {
     if (!courseId) {
       setError("not-found")
       setIsLoading(false)
@@ -111,51 +113,55 @@ export default function CoursePage() {
     setError(null)
     setCourse(null)
 
-    const loadCourse = async () => {
-      try {
-        const response = await fetch(`/api/courses/${courseId}`)
-        if (!response.ok) {
-          throw new Error("Course not found")
-        }
-
-        const data = await response.json()
-        const instructorData = data.course?.instructor ?? {}
-        const courseData: CourseDetail | null = data.course
-          ? {
-              ...data.course,
-              title: data.course.title ?? "",
-              category: data.course.category ?? "",
-              instructor: {
-                id: instructorData.id ?? "",
-                name: instructorData.name ?? "",
-                bio: instructorData.bio ?? "",
-                experience: Array.isArray(instructorData.experience)
-                  ? instructorData.experience.filter((item: string) => typeof item === "string" && item.trim().length > 0)
-                  : [],
-                photo: instructorData.photo ?? null,
-              },
-              description: data.course.description ?? "",
-              duration: data.course.duration ?? "",
-              scheduledAt: data.course.scheduledAt ?? null,
-              level: data.course.level ?? "",
-              sections: Array.isArray(data.course.sections) ? data.course.sections : [],
-              rating: parseNumber(data.course.rating),
-              students: parseNumber(data.course.students),
-              price: parseNumber(data.course.price),
-              flyer: data.course.flyer ?? null,
-            }
-          : null
-        setCourse(courseData)
-      } catch (err) {
-        console.error("Failed to load course", err)
-        setError("not-found")
-      } finally {
-        setIsLoading(false)
+    try {
+      const response = await fetch(`/api/courses/${courseId}`)
+      if (!response.ok) {
+        throw new Error("Course not found")
       }
-    }
 
-    loadCourse()
+      const data = await response.json()
+      const instructorData = data.course?.instructor ?? {}
+      const courseData: CourseDetail | null = data.course
+        ? {
+            ...data.course,
+            title: data.course.title ?? "",
+            category: data.course.category ?? "",
+            instructor: {
+              id: instructorData.id ?? "",
+              name: instructorData.name ?? "",
+              bio: instructorData.bio ?? "",
+              experience: Array.isArray(instructorData.experience)
+                ? instructorData.experience.filter((item: string) => typeof item === "string" && item.trim().length > 0)
+                : [],
+              photo: instructorData.photo ?? null,
+            },
+            description: data.course.description ?? "",
+            duration: data.course.duration ?? "",
+            scheduledAt: data.course.scheduledAt ?? null,
+            level: data.course.level ?? "",
+            sections: Array.isArray(data.course.sections) ? data.course.sections : [],
+            rating: parseNumber(data.course.rating),
+            students: parseNumber(data.course.students),
+            price: parseNumber(data.course.price),
+            flyer: data.course.flyer ?? null,
+          }
+        : null
+      setCourse(courseData)
+    } catch (err) {
+      console.error("Failed to load course", err)
+      setError("not-found")
+    } finally {
+      setIsLoading(false)
+    }
   }, [courseId])
+
+  useEffect(() => {
+    void loadCourse()
+  }, [loadCourse])
+
+  const handleEnrollmentSuccess = useCallback(() => {
+    setCourse((prev) => (prev ? { ...prev, students: prev.students + 1 } : prev))
+  }, [])
 
   if (isLoading) {
     return (
@@ -308,13 +314,25 @@ export default function CoursePage() {
           </div>
 
           {/* Enroll Button */}
-          <button className="w-full px-6 py-3 bg-primary text-primary-foreground rounded-lg font-bold hover:bg-primary/90 transition-colors text-lg">
+          <button
+            type="button"
+            onClick={() => setShowEnrollModal(true)}
+            className="w-full px-6 py-3 bg-primary text-primary-foreground rounded-lg font-bold hover:bg-primary/90 transition-colors text-lg"
+          >
             {`${t("course.enrollNow")} - ${formatCurrency(course.price)}`}
           </button>
         </div>
       </div>
 
       <Footer />
+      <EnrollModal
+        isOpen={showEnrollModal}
+        onClose={() => setShowEnrollModal(false)}
+        courseId={course.id}
+        courseTitle={course.title}
+        coursePrice={formatCurrency(course.price)}
+        onSuccess={handleEnrollmentSuccess}
+      />
     </div>
   )
 }

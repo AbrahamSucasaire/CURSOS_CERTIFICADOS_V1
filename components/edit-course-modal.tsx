@@ -2,13 +2,20 @@
 
 import { useEffect, useState, type ChangeEvent } from "react"
 import Image from "next/image"
-import { BookOpenCheck, Info, Plus, Trash2, UserCircle, UsersRound, X } from "lucide-react"
+import { BookOpenCheck, ListChecks, Plus, Trash2, UserCircle, UsersRound, X } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { CourseDetailPayload, CoursePayload } from "@/lib/course-transformers"
 
 type LevelCode = "BEGINNER" | "INTERMEDIATE" | "ADVANCED"
 type StatusCode = "ACTIVE" | "DRAFT" | "ARCHIVED"
 type ApiCourse = CoursePayload | CourseDetailPayload
+
+type CourseSectionForEdit = {
+  id: number | string
+  name: string
+  lessons: number
+  order: number
+}
 
 interface CategoryOption {
   id: string
@@ -35,6 +42,7 @@ interface CourseForEdit {
   statusCode: StatusCode
   scheduledAt: string | null
   flyer: string | null
+  sections?: CourseSectionForEdit[]
 }
 
 interface Student {
@@ -51,6 +59,7 @@ interface EditCourseModalProps {
   course: CourseForEdit
   categories: CategoryOption[]
   onSave: (updatedCourse: ApiCourse) => void
+  mode?: "create" | "edit"
 }
 
 type FormState = {
@@ -71,6 +80,12 @@ type InstructorFormState = {
   experienceItems: string[]
 }
 
+type SectionFormItem = {
+  key: string
+  name: string
+  lessons: number
+}
+
 const LEVEL_OPTIONS: Array<{ value: LevelCode; label: string }> = [
   { value: "BEGINNER", label: "Principiante" },
   { value: "INTERMEDIATE", label: "Intermedio" },
@@ -82,6 +97,14 @@ const STATUS_OPTIONS: Array<{ value: StatusCode; label: string }> = [
   { value: "DRAFT", label: "Borrador" },
   { value: "ARCHIVED", label: "Archivado" },
 ]
+
+const generateSectionKey = () => `section-${Math.random().toString(36).slice(2, 8)}-${Date.now()}`
+
+const createEmptySectionItem = (): SectionFormItem => ({
+  key: generateSectionKey(),
+  name: "",
+  lessons: 0,
+})
 
 const toDateTimeLocalValue = (value: string | null | undefined): string => {
   if (!value) {
@@ -115,6 +138,21 @@ const buildInstructorState = (course: CourseForEdit): InstructorFormState => {
   }
 }
 
+const buildSectionState = (course: CourseForEdit): SectionFormItem[] => {
+  if (Array.isArray(course.sections) && course.sections.length > 0) {
+    return course.sections
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((section) => ({
+        key: generateSectionKey(),
+        name: section.name ?? "",
+        lessons: Number.isFinite(section.lessons) ? section.lessons : 0,
+      }))
+  }
+
+  return [createEmptySectionItem()]
+}
+
 function buildFormState(course: CourseForEdit): FormState {
   return {
     title: course.title ?? "",
@@ -135,10 +173,13 @@ export default function EditCourseModal({
   course,
   categories,
   onSave,
+  mode = "edit",
 }: EditCourseModalProps) {
-  const [activeTab, setActiveTab] = useState<"course" | "instructor" | "students">("course")
+  const isCreateMode = mode === "create"
+  const [activeTab, setActiveTab] = useState<"course" | "curriculum" | "instructor" | "students">("course")
   const [formData, setFormData] = useState<FormState>(buildFormState(course))
   const [instructorData, setInstructorData] = useState<InstructorFormState>(buildInstructorState(course))
+  const [curriculumData, setCurriculumData] = useState<SectionFormItem[]>(buildSectionState(course))
   const [flyerPreview, setFlyerPreview] = useState<string | null>(course.flyer ?? null)
   const [flyerData, setFlyerData] = useState<string | null>(null)
   const [flyerRemoved, setFlyerRemoved] = useState(false)
@@ -149,6 +190,16 @@ export default function EditCourseModal({
   const [studentsError, setStudentsError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const modalTitle = isCreateMode ? "Crear curso" : "Editar curso"
+  const primaryButtonLabel = isSaving
+    ? isCreateMode
+      ? "Creando..."
+      : "Guardando..."
+    : isCreateMode
+      ? "Crear curso"
+      : "Guardar cambios"
+  const canEditCurriculum = true // permit editing the curriculum in both create and edit flows
+  const filledCurriculumModules = curriculumData.filter((module) => module.name.trim().length > 0)
 
   useEffect(() => {
     if (!isOpen) {
@@ -156,15 +207,19 @@ export default function EditCourseModal({
     }
     setFormData(buildFormState(course))
     setInstructorData(buildInstructorState(course))
+    setCurriculumData(buildSectionState(course))
     setFlyerPreview(course.flyer ?? null)
     setFlyerData(null)
     setFlyerRemoved(false)
     setFlyerError(null)
+    setStudents([])
+    setStudentsError(null)
+    setIsLoadingStudents(false)
     setActiveTab("course")
   }, [course, isOpen])
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || isCreateMode) {
       return
     }
 
@@ -216,7 +271,7 @@ export default function EditCourseModal({
     return () => {
       cancelled = true
     }
-  }, [course.id, isOpen])
+  }, [course.id, isOpen, isCreateMode])
 
   if (!isOpen) return null
 
@@ -313,6 +368,40 @@ export default function EditCourseModal({
     setFlyerError(null)
   }
 
+  const handleCurriculumNameChange = (key: string) =>
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const value = event.target.value
+      setCurriculumData((prev) => prev.map((item) => (item.key === key ? { ...item, name: value } : item)))
+    }
+
+  const handleCurriculumLessonsChange = (key: string) =>
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const value = Number(event.target.value)
+      setCurriculumData((prev) =>
+        prev.map((item) =>
+          item.key === key
+            ? {
+                ...item,
+                lessons: Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0,
+              }
+            : item,
+        ),
+      )
+    }
+
+  const handleCurriculumAdd = () => {
+    setCurriculumData((prev) => [...prev, createEmptySectionItem()])
+  }
+
+  const handleCurriculumRemove = (key: string) => {
+    setCurriculumData((prev) => {
+      if (prev.length === 1) {
+        return prev
+      }
+      return prev.filter((item) => item.key !== key)
+    })
+  }
+
   const handleSave = async () => {
     setIsSaving(true)
     setSaveError(null)
@@ -329,6 +418,39 @@ export default function EditCourseModal({
         duration: formData.duration.trim(),
         scheduledAt: formData.scheduledAt ? formData.scheduledAt : null,
         status: formData.status,
+      }
+
+      const sanitizedSections = curriculumData.reduce<Array<{ name: string; lessons: number; order: number }>>(
+        (acc, section) => {
+          const trimmedName = section.name.trim()
+          if (trimmedName.length === 0) {
+            return acc
+          }
+
+          const normalizedLessons = Number.isFinite(section.lessons) ? Math.max(0, Math.floor(section.lessons)) : 0
+
+          acc.push({
+            name: trimmedName,
+            lessons: normalizedLessons,
+            order: acc.length + 1,
+          })
+
+          return acc
+        },
+        [],
+      )
+
+      if (isCreateMode && sanitizedSections.length === 0) {
+        setSaveError("Agrega al menos un módulo en el plan de estudios antes de crear el curso.")
+        return
+      }
+
+      if (canEditCurriculum) {
+        payload.sections = sanitizedSections
+      }
+
+      if (isCreateMode) {
+        payload.students = Number.isFinite(course.students) ? course.students : 0
       }
 
       const trimmedInstructorName = instructorData.name.trim()
@@ -349,8 +471,11 @@ export default function EditCourseModal({
         payload.flyer = null
       }
 
-      const response = await fetch(`/api/courses/${course.id}`, {
-        method: "PUT",
+      const endpoint = isCreateMode ? "/api/courses" : `/api/courses/${course.id}`
+      const method = isCreateMode ? "POST" : "PUT"
+
+      const response = await fetch(endpoint, {
+        method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
@@ -383,7 +508,7 @@ export default function EditCourseModal({
       <div className="fixed inset-0 z-50 overflow-y-auto flex items-start justify-center pt-8 px-4">
         <div className="bg-card border border-border rounded-lg shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
           <div className="sticky top-0 bg-card border-b border-border px-6 py-4 flex items-center justify-between">
-            <h2 className="text-2xl font-bold text-foreground">Editar curso</h2>
+            <h2 className="text-2xl font-bold text-foreground">{modalTitle}</h2>
             <button
               onClick={onClose}
               className="p-2 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-foreground disabled:opacity-60"
@@ -397,34 +522,51 @@ export default function EditCourseModal({
 
             <Tabs
               value={activeTab}
-              onValueChange={(value) => setActiveTab(value as "course" | "instructor" | "students")}
+              onValueChange={(value) => {
+                if (isCreateMode && value === "students") {
+                  return
+                }
+                setActiveTab(value as "course" | "curriculum" | "instructor" | "students")
+              }}
               className="space-y-6"
             >
-              <TabsList className="grid w-full grid-cols-1 gap-2 bg-transparent md:grid-cols-3">
+              <TabsList
+                className={`grid w-full grid-cols-1 gap-2 bg-transparent ${isCreateMode ? "md:grid-cols-3" : "md:grid-cols-4"}`}
+              >
                 <TabsTrigger
                   value="course"
                   className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
                 >
                   <BookOpenCheck className="h-5 w-5 text-primary" />
                   <span className="text-base font-semibold text-foreground">Contenido del curso</span>
-                  {/* <span className="text-xs text-muted-foreground">Título, categoría, precio y horario programado.</span> */}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="curriculum"
+                  className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
+                >
+                  <ListChecks className="h-5 w-5 text-primary" />
+                  <span className="text-base font-semibold text-foreground">Plan de estudios</span>
+                  {isCreateMode && (
+                    <span className="text-xs text-muted-foreground">Define los módulos y lecciones del curso.</span>
+                  )}
                 </TabsTrigger>
                 <TabsTrigger
                   value="instructor"
                   className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
                 >
                   <UserCircle className="h-5 w-5 text-primary" />
-                  <span className="text-base font-semibold text-foreground">Perfil del instructor</span>
-                  {/* <span className="text-xs text-muted-foreground">Actualiza nombre, biografía y logros destacados.</span> */}
+                  <span className="text-base font-semibold text-foreground">Instructor</span>
                 </TabsTrigger>
-                <TabsTrigger
-                  value="students"
-                  className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
-                >
-                  <UsersRound className="h-5 w-5 text-primary" />
-                  <span className="text-base font-semibold text-foreground">Personas inscritas</span>
-                  {/* <span className="text-xs text-muted-foreground">Consulta quiénes se han registrado al curso.</span> */}
-                </TabsTrigger>
+                {!isCreateMode && (
+                  <TabsTrigger
+                    value="students"
+                    className="flex h-auto w-full flex-col items-start gap-1 rounded-lg border border-border bg-card/60 px-4 py-3 text-left text-sm font-medium transition hover:border-primary data-[state=active]:border-primary data-[state=active]:bg-card"
+                  >
+                    <UsersRound className="h-5 w-5 text-primary" />
+                    <span className="text-base font-semibold text-foreground">Personas inscritas</span>
+                    <span className="text-xs text-muted-foreground">Consulta quiénes se han registrado al curso.</span>
+                  </TabsTrigger>
+                )}
               </TabsList>
               <p></p>
               <TabsContent value="course" className="space-y-6">
@@ -623,7 +765,12 @@ export default function EditCourseModal({
                   </div>
                 </section>
 
-                <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-lg border border-border bg-background p-4">
+                    <p className="text-xs text-muted-foreground">Plan de estudios</p>
+                    <p className="text-2xl font-semibold text-foreground">{filledCurriculumModules.length}</p>
+                    <p className="text-xs text-muted-foreground">módulos listados</p>
+                  </div>
                   <div className="rounded-lg border border-border bg-background p-4">
                     <p className="text-xs text-muted-foreground">Estudiantes registrados</p>
                     <p className="text-2xl font-semibold text-foreground">{students.length}</p>
@@ -639,6 +786,85 @@ export default function EditCourseModal({
                     <p className="text-lg font-semibold text-foreground">
                       {STATUS_OPTIONS.find((option) => option.value === formData.status)?.label ?? formData.status}
                     </p>
+                  </div>
+                </section>
+              </TabsContent>
+
+              <TabsContent value="curriculum" className="space-y-6">
+                <section className="space-y-4">
+                  <header className="space-y-1">
+                    <h3 className="text-lg font-semibold text-foreground">Estructura del curso</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Organiza los módulos que la audiencia recorrerá. Cada entrada indicará un bloque temático y la cantidad de lecciones estimadas.
+                    </p>
+                  </header>
+                  <div className="space-y-4">
+                    {curriculumData.map((module, index) => (
+                      <div
+                        key={module.key}
+                        className="rounded-lg border border-border bg-background/80 p-4 space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+                            Módulo {index + 1}
+                          </span>
+                          {canEditCurriculum && (
+                            <button
+                              type="button"
+                              onClick={() => handleCurriculumRemove(module.key)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1 text-xs font-medium text-muted-foreground transition hover:border-destructive hover:text-destructive disabled:opacity-60"
+                              disabled={isSaving || curriculumData.length === 1}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Quitar
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                          <div className="md:col-span-2">
+                            <label className="block text-sm font-medium text-foreground mb-2">Nombre del módulo</label>
+                            <input
+                              type="text"
+                              value={module.name}
+                              onChange={handleCurriculumNameChange(module.key)}
+                              placeholder="Ej. Fundamentos y estrategias"
+                              disabled={isSaving}
+                              className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium text-foreground mb-2">Lecciones</label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={module.lessons}
+                              onChange={handleCurriculumLessonsChange(module.key)}
+                              disabled={isSaving}
+                              className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                            />
+                            <p className="mt-1 text-xs text-muted-foreground">Ingresa la cantidad aproximada de lecciones.</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                    {canEditCurriculum && (
+                      <button
+                        type="button"
+                        onClick={handleCurriculumAdd}
+                        className="inline-flex items-center gap-2 rounded-lg border border-dashed border-border px-4 py-2 text-sm font-semibold text-foreground transition hover:border-primary hover:text-primary disabled:opacity-60"
+                        disabled={isSaving}
+                      >
+                        <Plus className="h-4 w-4" />
+                        Agregar módulo
+                      </button>
+                    )}
+                    {!isCreateMode && (
+                      <p className="text-xs text-muted-foreground">
+                        Al guardar, el plan de estudios se actualizará para quienes consulten este curso.
+                      </p>
+                    )}
                   </div>
                 </section>
               </TabsContent>
@@ -727,68 +953,70 @@ export default function EditCourseModal({
                 </section>
               </TabsContent>
 
-              <TabsContent value="students" className="space-y-4">
-                <section className="space-y-4">
-                  <header>
-                    <h3 className="text-lg font-semibold text-foreground">Personas inscritas ({students.length})</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Esta lista es de solo lectura. Si necesitas gestionar inscripciones, comunícate con soporte académico.
-                    </p>
-                  </header>
-                  <div className="overflow-x-auto rounded-lg border border-border">
-                    <table className="w-full text-sm">
-                      <thead className="border-b border-border bg-background/70">
-                        <tr>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold">Nombre</th>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold">Email</th>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold">Fecha de inscripción</th>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold">Progreso</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {isLoadingStudents ? (
+              {!isCreateMode && (
+                <TabsContent value="students" className="space-y-4">
+                  <section className="space-y-4">
+                    <header>
+                      <h3 className="text-lg font-semibold text-foreground">Personas inscritas ({students.length})</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Esta lista es de solo lectura. Si necesitas gestionar inscripciones, comunícate con soporte académico.
+                      </p>
+                    </header>
+                    <div className="overflow-x-auto rounded-lg border border-border">
+                      <table className="w-full text-sm">
+                        <thead className="border-b border-border bg-background/70">
                           <tr>
-                            <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
-                              Cargando estudiantes...
-                            </td>
+                            <th className="px-4 py-3 text-left text-foreground font-semibold">Nombre</th>
+                            <th className="px-4 py-3 text-left text-foreground font-semibold">Email</th>
+                            <th className="px-4 py-3 text-left text-foreground font-semibold">Fecha de inscripción</th>
+                            <th className="px-4 py-3 text-left text-foreground font-semibold">Progreso</th>
                           </tr>
-                        ) : studentsError ? (
-                          <tr>
-                            <td colSpan={4} className="px-4 py-6 text-center text-destructive">
-                              {studentsError}
-                            </td>
-                          </tr>
-                        ) : students.length > 0 ? (
-                          students.map((student) => (
-                            <tr key={student.id} className="border-b border-border hover:bg-background/50 transition-colors">
-                              <td className="px-4 py-3 text-foreground font-medium">{student.name}</td>
-                              <td className="px-4 py-3 text-muted-foreground">{student.email}</td>
-                              <td className="px-4 py-3 text-muted-foreground">{student.enrolledDate}</td>
-                              <td className="px-4 py-3">
-                                <div className="flex items-center gap-2">
-                                  <div className="h-2 w-24 overflow-hidden rounded-full bg-background">
-                                    <div
-                                      className="h-full rounded-full bg-accent transition-all"
-                                      style={{ width: `${student.progress}%` }}
-                                    />
-                                  </div>
-                                  <span className="text-sm text-muted-foreground">{student.progress}%</span>
-                                </div>
+                        </thead>
+                        <tbody>
+                          {isLoadingStudents ? (
+                            <tr>
+                              <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
+                                Cargando estudiantes...
                               </td>
                             </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
-                              Aún no hay estudiantes inscritos.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              </TabsContent>
+                          ) : studentsError ? (
+                            <tr>
+                              <td colSpan={4} className="px-4 py-6 text-center text-destructive">
+                                {studentsError}
+                              </td>
+                            </tr>
+                          ) : students.length > 0 ? (
+                            students.map((student) => (
+                              <tr key={student.id} className="border-b border-border hover:bg-background/50 transition-colors">
+                                <td className="px-4 py-3 text-foreground font-medium">{student.name}</td>
+                                <td className="px-4 py-3 text-muted-foreground">{student.email}</td>
+                                <td className="px-4 py-3 text-muted-foreground">{student.enrolledDate}</td>
+                                <td className="px-4 py-3">
+                                  <div className="flex items-center gap-2">
+                                    <div className="h-2 w-24 overflow-hidden rounded-full bg-background">
+                                      <div
+                                        className="h-full rounded-full bg-accent transition-all"
+                                        style={{ width: `${student.progress}%` }}
+                                      />
+                                    </div>
+                                    <span className="text-sm text-muted-foreground">{student.progress}%</span>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
+                            <tr>
+                              <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
+                                Aún no hay estudiantes inscritos.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </TabsContent>
+              )}
             </Tabs>
           </div>
 
@@ -807,7 +1035,7 @@ export default function EditCourseModal({
                 className="px-6 py-2 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors disabled:opacity-60"
                 disabled={isSaving}
               >
-                {isSaving ? "Guardando..." : "Guardar cambios"}
+                {primaryButtonLabel}
               </button>
             </div>
           </div>

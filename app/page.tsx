@@ -2,6 +2,7 @@
 
 import type React from "react"
 import Link from "next/link"
+import Image from "next/image"
 import { useEffect, useMemo, useState } from "react"
 import { ChevronRight, BookOpen } from "lucide-react"
 import Footer from "@/components/footer"
@@ -28,6 +29,7 @@ type CourseResponse = {
   rating: number
   icon: string
   color: string
+  flyer?: string | null
   instructor?: CourseInstructorInfo | string
 }
 
@@ -132,6 +134,13 @@ export default function Home() {
     setIsCertificateModalOpen(true)
   }
 
+  const resolveFlyerSrc = (flyer?: string | null) => {
+    if (!flyer) return null
+    if (flyer.startsWith("http")) return flyer
+    if (flyer.startsWith("/")) return flyer
+    return `/${flyer}`
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-background">
       {/* Hero Section */}
@@ -208,19 +217,49 @@ export default function Home() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {featuredCourses.map((course) => {
                 const Icon = course.Icon
+                const flyerSrc = resolveFlyerSrc(course.flyer)
                 return (
                   <Link
                     key={course.id}
                     href={`/course/${course.id}`}
                     className="group bg-card rounded-xl border border-border overflow-hidden hover:shadow-lg hover:border-primary transition-all duration-300"
                   >
-                    <div className={`h-32 ${course.color} flex items-center justify-center text-white`}>
-                      <div className="bg-white/20 p-4 rounded-lg">
-                        <Icon className="w-6 h-6" />
-                      </div>
+                    <div className="relative h-40 overflow-hidden">
+                      {flyerSrc ? (
+                        <>
+                          <Image
+                            src={flyerSrc}
+                            alt={`Flyer del curso ${course.title}`}
+                            fill
+                            sizes="(min-width: 1024px) 384px, (min-width: 768px) 320px, 100vw"
+                            className="object-cover transition-transform duration-500 group-hover:scale-105"
+                            priority={false}
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-black/0" />
+                          <div className="absolute top-3 right-3 bg-white/20 backdrop-blur-sm p-3 rounded-lg text-white">
+                            <Icon className="w-5 h-5" />
+                          </div>
+                          <div className="absolute bottom-3 left-3">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-black/60 px-3 py-1 text-xs font-semibold text-white/90">
+                              {course.category}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="absolute inset-0 bg-primary" />
+                          <div className="absolute inset-0 flex items-center justify-center text-white">
+                            <div className="bg-white/20 p-4 rounded-lg">
+                              <Icon className="w-6 h-6" />
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
                     <div className="p-6">
-                      <p className="text-sm text-primary font-semibold mb-2">{course.category}</p>
+                      {!flyerSrc && (
+                        <p className="text-sm text-primary font-semibold mb-2">{course.category}</p>
+                      )}
                       <h3 className="text-lg font-bold text-foreground mb-2 group-hover:text-primary transition-colors">
                         {course.title}
                       </h3>
