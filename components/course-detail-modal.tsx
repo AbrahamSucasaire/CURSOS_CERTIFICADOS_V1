@@ -1,6 +1,6 @@
 "use client"
 
-import { X, Users, CheckCircle2, Loader2, Search, Filter, SortAsc, SortDesc, BadgeCheck, Eye, Trash2 } from "lucide-react"
+import { X, Users, CheckCircle2, Loader2, Search, Filter, SortAsc, SortDesc, BadgeCheck, Eye, Trash2, Edit3 } from "lucide-react"
 import { useLanguage } from "@/context/language-context"
 import type { CourseDetailPayload } from "@/lib/course-transformers"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -109,9 +109,13 @@ export default function CourseDetailModal({
   })
   const [activeRole, setActiveRole] = useState<"ASSISTANT" | "SPEAKER">("ASSISTANT")
   const [loadingTemplates, setLoadingTemplates] = useState(false)
-  const [instructorCertLoading, setInstructorCertLoading] = useState(false)
+  const [controlsOpen, setControlsOpen] = useState(true)
+  const [controlsVisible, setControlsVisible] = useState(false)
+  const [controlsPos, setControlsPos] = useState({ x: 24, y: 24 })
+  const [draggingControls, setDraggingControls] = useState(false)
   const [previewScale, setPreviewScale] = useState(1)
   const previewWrapperRef = useRef<HTMLDivElement | null>(null)
+  const dragOffsetRef = useRef({ x: 0, y: 0 })
 
   // Persist last known good templates per course locally to avoid cache resets
   const readLocalTemplate = (courseId: number): Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft> | null => {
@@ -261,6 +265,30 @@ export default function CourseDetailModal({
     return () => window.removeEventListener("resize", handleResize)
   }, [])
 
+  // Drag floating controls across the full modal viewport
+  useEffect(() => {
+    const handleMove = (e: MouseEvent) => {
+      if (!draggingControls) return
+      const bubbleWidth = Math.min(520, window.innerWidth * 0.9)
+      const bubbleHeight = Math.min(620, window.innerHeight * 0.9)
+      const x = e.clientX - dragOffsetRef.current.x
+      const y = e.clientY - dragOffsetRef.current.y
+      setControlsPos({
+        x: Math.max(8, Math.min(window.innerWidth - bubbleWidth - 8, x)),
+        y: Math.max(8, Math.min(window.innerHeight - bubbleHeight - 8, y)),
+      })
+    }
+
+    const handleUp = () => setDraggingControls(false)
+
+    window.addEventListener("mousemove", handleMove)
+    window.addEventListener("mouseup", handleUp)
+    return () => {
+      window.removeEventListener("mousemove", handleMove)
+      window.removeEventListener("mouseup", handleUp)
+    }
+  }, [draggingControls])
+
   const viewCertificate = async (enrollment: NonNullable<CourseDetailPayload["enrollments"]>[number]) => {
     try {
       setViewingCertId(enrollment.id)
@@ -366,67 +394,6 @@ export default function CourseDetailModal({
       toast.error(t("certificateDownloadError"), { description: t("certificateDownloadErrorDescription") })
     } finally {
       setGeneratingId(null)
-    }
-  }
-
-  const handleInstructorCertificate = async () => {
-    if (!detail?.id) return
-    setInstructorCertLoading(true)
-    const instructorName = detail.instructor?.name || "Instructor"
-    const instructorDni = `INSTRUCTOR-${detail.id}`
-    const courseId = Number(detail.id)
-    try {
-      // Check existing
-      const checkRes = await fetch(`/api/certificates?dni=${encodeURIComponent(instructorDni)}&courseId=${courseId}`)
-      const checkData = await checkRes.json().catch(() => ({}))
-      if (checkRes.ok && checkData?.certificate) {
-        const cert = checkData.certificate
-        setCertData({
-          studentName: cert.studentName,
-          courseName: cert.courseName,
-          completionDate: new Date(cert.completionDate).toLocaleDateString(),
-          certificateNumber: cert.certificateNumber,
-          role: cert.role,
-          templateConfig: cert.templateConfig ?? null,
-        })
-        setShowCertModal(true)
-        return
-      }
-
-      const body = {
-        studentName: instructorName,
-        dni: instructorDni,
-        courseName: detail.title,
-        completionDate: new Date().toISOString().slice(0, 10),
-        certificateNumber: `${courseId}-${instructorDni}-${Date.now()}`,
-        status: "PENDING",
-        role: "SPEAKER",
-        courseId,
-      }
-
-      const res = await fetch(`/api/certificates`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.message || "certificate_error")
-
-      const cert = data.certificate || body
-      setCertData({
-        studentName: cert.studentName,
-        courseName: cert.courseName,
-        completionDate: new Date(cert.completionDate).toLocaleDateString(),
-        certificateNumber: cert.certificateNumber,
-        role: cert.role,
-        templateConfig: cert.templateConfig ?? null,
-      })
-      setShowCertModal(true)
-      toast.success(t("certificateDownloadReady"))
-    } catch (error: any) {
-      toast.error(t("certificateDownloadError"), { description: error?.message })
-    } finally {
-      setInstructorCertLoading(false)
     }
   }
 
@@ -552,7 +519,7 @@ export default function CourseDetailModal({
 
   const fontOptions = ["Inter", "Playfair Display", "Merriweather", "Montserrat", "Roboto Slab", "Poppins", "Nunito"]
   const activeTemplate = templates[activeRole]
-  const previewRoleLabel = activeRole === "SPEAKER" ? t("speaker") : t("assistant")
+  const previewRoleLabel = activeTemplate.roleLabel || (activeRole === "SPEAKER" ? t("speaker") : t("assistant"))
 
   return (
     <div className={`fixed inset-0 z-50 ${isOpen ? 'flex' : 'hidden'} items-center justify-center`}>
@@ -815,26 +782,16 @@ export default function CourseDetailModal({
                   <BadgeCheck className="w-4 h-4 text-primary" />
                   <h3 className="text-base font-semibold text-foreground">{t("certificateTemplate")}</h3>
                 </div>
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex rounded-lg border border-border p-1 bg-background">
-                    {(["ASSISTANT", "SPEAKER"] as const).map((role) => (
-                      <button
-                        key={role}
-                        onClick={() => setActiveRole(role)}
-                        className={`px-3 py-1 text-xs rounded-md ${activeRole === role ? "bg-primary text-primary-foreground" : "text-foreground"}`}
-                      >
-                        {role === "SPEAKER" ? t("speaker") : t("assistant")}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    onClick={handleInstructorCertificate}
-                    className="px-3 py-1.5 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                    disabled={instructorCertLoading}
-                  >
-                    {instructorCertLoading ? t("loading") : "Certificado ponente"}
-                  </button>
-                </div>
+                <button
+                  onClick={() => {
+                    setControlsVisible(true)
+                    setControlsOpen(true)
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-full bg-primary text-primary-foreground shadow-md hover:bg-primary/90"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  {t("edit") || "Editar"}
+                </button>
               </div>
 
               <div className="space-y-4">
@@ -891,16 +848,78 @@ export default function CourseDetailModal({
                           fontSize: `${activeTemplate.roleFontSize}px`,
                         }}
                       >
-                        {activeRole === "SPEAKER" ? t("speaker") : t("assistant")}
+                        {previewRoleLabel}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="text-xs text-muted-foreground border border-dashed border-border rounded-lg p-3 bg-background/60">
+                  Usa la burbuja flotante para editar sin hacer scroll. Puedes moverla a cualquier parte de la pantalla.
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      {/* Floating, draggable controls bubble across the whole modal */}
+      {controlsVisible && (
+        <div className="pointer-events-none fixed inset-0 z-[60]">
+          <div
+            className={`pointer-events-auto absolute w-[min(520px,95vw)] max-w-[95vw] ${controlsOpen ? "" : "opacity-80"}`}
+            style={{ left: controlsPos.x, top: controlsPos.y }}
+          >
+            <div className="flex justify-end mb-2">
+              <button
+                onMouseDown={(e) => {
+                  e.stopPropagation()
+                  dragOffsetRef.current = { x: e.clientX - controlsPos.x, y: e.clientY - controlsPos.y }
+                  setDraggingControls(true)
+                }}
+                onClick={() => {
+                  if (controlsOpen) {
+                    setControlsOpen(false)
+                    setTimeout(() => setControlsVisible(false), 200)
+                  } else {
+                    setControlsOpen(true)
+                  }
+                }}
+                className="px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-2 rounded-full bg-primary text-primary-foreground shadow-xl hover:bg-primary/90 ring-4 ring-primary/40 drop-shadow-lg"
+              >
+                {controlsOpen ? <X className="w-4 h-4" /> : <Edit3 className="w-4 h-4" />}
+                <span>{controlsOpen ? t("close") || "Cerrar" : t("edit") || "Editar"}</span>
+              </button>
+            </div>
+            <div
+              className={`transition-all duration-200 origin-top-right ${controlsOpen ? "opacity-100 scale-100" : "opacity-0 scale-95 pointer-events-none"}`}
+            >
+              <div className="bg-card border border-border rounded-xl shadow-2xl overflow-hidden">
+                <div
+                  className="p-3 border-b border-border flex items-center justify-between bg-background/80 backdrop-blur cursor-move"
+                  onMouseDown={(e) => {
+                    e.stopPropagation()
+                    dragOffsetRef.current = { x: e.clientX - controlsPos.x, y: e.clientY - controlsPos.y }
+                    setDraggingControls(true)
+                  }}
+                >
+                  <span className="text-sm font-semibold text-foreground">{t("certificateTemplate")}</span>
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <span className="px-2 py-0.5 rounded-full border border-border bg-background/60">{previewRoleLabel}</span>
+                    <span>{t("livePreview")}</span>
+                  </div>
+                </div>
+                <div className="p-3 space-y-4 max-h-[72vh] overflow-y-auto pr-1">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
+                    <span>{t("assistant")}/{t("speaker")} • {t("dragToMove") || "Arrastra la barra superior para mover"}</span>
+                    <span className="text-[11px] text-foreground font-semibold">{t("save")}: {activeRole === "SPEAKER" ? t("speaker") : t("assistant")}</span>
+                  </div>
+
+                  <div className="rounded-lg border border-border bg-background/70 p-3 space-y-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                      <span>{t("backgroundImage")}</span>
+                      <span className="text-muted-foreground">1400px • A4</span>
+                    </div>
                     <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("backgroundImage")}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -914,7 +933,7 @@ export default function CourseDetailModal({
                       <select
                         value={activeTemplate.fontFamily}
                         onChange={(e) => updateTemplateDraft(activeRole, { fontFamily: e.target.value })}
-                        className="px-2 py-1.5 text-sm bg-background border border-border rounded-lg"
+                        className="px-3 py-2 text-sm bg-background border border-border rounded-lg"
                       >
                         {fontOptions.map((font) => (
                           <option key={font} value={font}>
@@ -923,116 +942,166 @@ export default function CourseDetailModal({
                         ))}
                       </select>
                     </label>
+                  </div>
+
+                  <div className="rounded-lg border border-border bg-background/70 p-3 space-y-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                      <span>{t("colors") || "Colores"}</span>
+                      <span className="text-[11px] text-muted-foreground">{t("accentColor")}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="flex flex-col gap-2 text-sm text-foreground">
+                        <span className="font-semibold">{t("accentColor")}</span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={activeTemplate.accentColor}
+                            onChange={(e) => updateTemplateDraft(activeRole, { accentColor: e.target.value })}
+                            className="h-10 w-14 rounded border border-border bg-background"
+                          />
+                          <input
+                            type="text"
+                            value={activeTemplate.accentColor}
+                            onChange={(e) => updateTemplateDraft(activeRole, { accentColor: e.target.value })}
+                            className="flex-1 px-3 py-2 rounded border border-border bg-background text-xs"
+                          />
+                        </div>
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm text-foreground">
+                        <span className="font-semibold">{t("textColor")}</span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={activeTemplate.textColor}
+                            onChange={(e) => updateTemplateDraft(activeRole, { textColor: e.target.value })}
+                            className="h-10 w-14 rounded border border-border bg-background"
+                          />
+                          <input
+                            type="text"
+                            value={activeTemplate.textColor}
+                            onChange={(e) => updateTemplateDraft(activeRole, { textColor: e.target.value })}
+                            className="flex-1 px-3 py-2 rounded border border-border bg-background text-xs"
+                          />
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-border bg-background/70 p-3 space-y-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                      <span>{t("positions") || "Posiciones"}</span>
+                      <span className="text-[11px] text-muted-foreground">0-100%</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <label className="flex flex-col gap-2 text-sm text-foreground">
+                        <span className="font-semibold">{t("studentName")}</span>
+                        <div className="flex gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={activeTemplate.namePosition.x}
+                            onChange={(e) =>
+                              updateTemplateDraft(activeRole, {
+                                namePosition: { ...activeTemplate.namePosition, x: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded border border-border bg-background"
+                            placeholder="X"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={activeTemplate.namePosition.y}
+                            onChange={(e) =>
+                              updateTemplateDraft(activeRole, {
+                                namePosition: { ...activeTemplate.namePosition, y: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded border border-border bg-background"
+                            placeholder="Y"
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm text-foreground">
+                        <span className="font-semibold">{t("assistant")}/{t("speaker")}</span>
+                        <div className="flex gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={activeTemplate.rolePosition.x}
+                            onChange={(e) =>
+                              updateTemplateDraft(activeRole, {
+                                rolePosition: { ...activeTemplate.rolePosition, x: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded border border-border bg-background"
+                            placeholder="X"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={activeTemplate.rolePosition.y}
+                            onChange={(e) =>
+                              updateTemplateDraft(activeRole, {
+                                rolePosition: { ...activeTemplate.rolePosition, y: Number(e.target.value) },
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded border border-border bg-background"
+                            placeholder="Y"
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-border bg-background/70 p-3 space-y-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                      <span>{t("typography") || "Tipografía"}</span>
+                      <span className="text-[11px] text-muted-foreground">px</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="flex flex-col gap-2 text-sm text-foreground">
+                        <span className="font-semibold">{t("nameFontSize")}</span>
+                        <input
+                          type="number"
+                          min={8}
+                          max={96}
+                          value={activeTemplate.nameFontSize}
+                          onChange={(e) => updateTemplateDraft(activeRole, { nameFontSize: Number(e.target.value) })}
+                          className="w-full px-3 py-2 rounded border border-border bg-background"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm text-foreground">
+                        <span className="font-semibold">{t("roleFontSize")}</span>
+                        <input
+                          type="number"
+                          min={8}
+                          max={96}
+                          value={activeTemplate.roleFontSize}
+                          onChange={(e) => updateTemplateDraft(activeRole, { roleFontSize: Number(e.target.value) })}
+                          className="w-full px-3 py-2 rounded border border-border bg-background"
+                        />
+                      </label>
+                    </div>
                     <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("accentColor")}</span>
+                      <span className="font-semibold">{t("roleLabel") || "Texto del rol"}</span>
                       <input
-                        type="color"
-                        value={activeTemplate.accentColor}
-                        onChange={(e) => updateTemplateDraft(activeRole, { accentColor: e.target.value })}
-                        className="h-10 w-full rounded border border-border bg-background"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("textColor")}</span>
-                      <input
-                        type="color"
-                        value={activeTemplate.textColor}
-                        onChange={(e) => updateTemplateDraft(activeRole, { textColor: e.target.value })}
-                        className="h-10 w-full rounded border border-border bg-background"
+                        type="text"
+                        value={activeTemplate.roleLabel}
+                        onChange={(e) => updateTemplateDraft(activeRole, { roleLabel: e.target.value })}
+                        className="w-full px-3 py-2 rounded border border-border bg-background"
+                        placeholder={previewRoleLabel}
                       />
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("studentName")}</span>
-                      <div className="flex gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={activeTemplate.namePosition.x}
-                          onChange={(e) =>
-                            updateTemplateDraft(activeRole, {
-                              namePosition: { ...activeTemplate.namePosition, x: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full px-3 py-2 rounded border border-border bg-background"
-                          placeholder="X"
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={activeTemplate.namePosition.y}
-                          onChange={(e) =>
-                            updateTemplateDraft(activeRole, {
-                              namePosition: { ...activeTemplate.namePosition, y: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full px-3 py-2 rounded border border-border bg-background"
-                          placeholder="Y"
-                        />
-                      </div>
-                      <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("assistant")}/{t("speaker")}</span>
-                      <div className="flex gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={activeTemplate.rolePosition.x}
-                          onChange={(e) =>
-                            updateTemplateDraft(activeRole, {
-                              rolePosition: { ...activeTemplate.rolePosition, x: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full px-3 py-2 rounded border border-border bg-background"
-                          placeholder="X"
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={activeTemplate.rolePosition.y}
-                          onChange={(e) =>
-                            updateTemplateDraft(activeRole, {
-                              rolePosition: { ...activeTemplate.rolePosition, y: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full px-3 py-2 rounded border border-border bg-background"
-                          placeholder="Y"
-                        />
-                      </div>
-                      <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("nameFontSize")}</span>
-                      <input
-                        type="number"
-                        min={8}
-                        max={96}
-                        value={activeTemplate.nameFontSize}
-                        onChange={(e) => updateTemplateDraft(activeRole, { nameFontSize: Number(e.target.value) })}
-                        className="w-full px-3 py-2 rounded border border-border bg-background"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("roleFontSize")}</span>
-                      <input
-                        type="number"
-                        min={8}
-                        max={96}
-                        value={activeTemplate.roleFontSize}
-                        onChange={(e) => updateTemplateDraft(activeRole, { roleFontSize: Number(e.target.value) })}
-                        className="w-full px-3 py-2 rounded border border-border bg-background"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex justify-end gap-2 sticky bottom-0 bg-background/80 backdrop-blur pt-2">
+                  <div className="flex justify-end gap-2 pt-1">
                     <button
                       onClick={() => saveTemplate(activeRole)}
                       disabled={loadingTemplates}
@@ -1044,9 +1113,9 @@ export default function CourseDetailModal({
                 </div>
               </div>
             </div>
-          )}
+          </div>
         </div>
-      </div>
+      )}
       <CertificateModal
         isOpen={showCertModal}
         onClose={() => {
