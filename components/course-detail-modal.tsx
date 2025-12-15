@@ -1,11 +1,24 @@
 "use client"
 
-import { X, Users, CheckCircle2, Loader2, Search, Filter, SortAsc, SortDesc, BadgeCheck, Eye } from "lucide-react"
+import { X, Users, CheckCircle2, Loader2, Search, Filter, SortAsc, SortDesc, BadgeCheck, Eye, Trash2 } from "lucide-react"
 import { useLanguage } from "@/context/language-context"
 import type { CourseDetailPayload } from "@/lib/course-transformers"
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import CertificateModal from "@/components/certificate-modal"
+
+type CertificateTemplateDraft = {
+  backgroundImage?: string | null
+  backgroundUrl?: string | null
+  fontFamily: string
+  textColor: string
+  accentColor: string
+  namePosition: { x: number; y: number }
+  rolePosition: { x: number; y: number }
+  nameFontSize: number
+  roleFontSize: number
+  roleLabel: string
+}
 
 interface CourseDetailModalProps {
   isOpen: boolean
@@ -67,6 +80,137 @@ export default function CourseDetailModal({
   const [showCertModal, setShowCertModal] = useState(false)
   const [certData, setCertData] = useState<any>(null)
   const [studentCertificates, setStudentCertificates] = useState<Map<string, boolean>>(new Map())
+  const [certificatesByDni, setCertificatesByDni] = useState<Map<string, any>>(new Map())
+  const [templates, setTemplates] = useState<Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft>>({
+    ASSISTANT: {
+      backgroundImage: null,
+      backgroundUrl: null,
+      fontFamily: "Inter",
+      textColor: "#0f172a",
+      accentColor: "#2563eb",
+      namePosition: { x: 50, y: 50 },
+      rolePosition: { x: 50, y: 60 },
+      nameFontSize: 28,
+      roleFontSize: 16,
+      roleLabel: "Asistente",
+    },
+    SPEAKER: {
+      backgroundImage: null,
+      backgroundUrl: null,
+      fontFamily: "Inter",
+      textColor: "#0f172a",
+      accentColor: "#2563eb",
+      namePosition: { x: 50, y: 50 },
+      rolePosition: { x: 50, y: 60 },
+      nameFontSize: 28,
+      roleFontSize: 16,
+      roleLabel: "Ponente",
+    },
+  })
+  const [activeRole, setActiveRole] = useState<"ASSISTANT" | "SPEAKER">("ASSISTANT")
+  const [loadingTemplates, setLoadingTemplates] = useState(false)
+  const [instructorCertLoading, setInstructorCertLoading] = useState(false)
+  const [previewScale, setPreviewScale] = useState(1)
+  const previewWrapperRef = useRef<HTMLDivElement | null>(null)
+
+  // Persist last known good templates per course locally to avoid cache resets
+  const readLocalTemplate = (courseId: number): Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft> | null => {
+    if (typeof window === "undefined") return null
+    try {
+      const raw = window.localStorage.getItem(`cert-templates-${courseId}`)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== "object") return null
+      return parsed
+    } catch {
+      return null
+    }
+  }
+
+  const writeLocalTemplate = (courseId: number, value: Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft>) => {
+    if (typeof window === "undefined") return
+    try {
+      window.localStorage.setItem(`cert-templates-${courseId}`, JSON.stringify(value))
+    } catch {
+      // ignore quota/serialization errors
+    }
+  }
+
+  const loadTemplates = useCallback(
+    async (courseId: number, options?: { showSpinner?: boolean }) => {
+      const showSpinner = options?.showSpinner !== false
+      if (showSpinner) setLoadingTemplates(true)
+      try {
+        const res = await fetch(`/api/certificate-templates?courseId=${courseId}&_=${Date.now()}`, { cache: "no-store" })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data?.message || "template_error")
+
+        const defaults = (seed?: Partial<CertificateTemplateDraft>, role: "ASSISTANT" | "SPEAKER" = "ASSISTANT"): CertificateTemplateDraft => ({
+          backgroundImage: null,
+          backgroundUrl: null,
+          fontFamily: "Inter",
+          textColor: "#0f172a",
+          accentColor: "#2563eb",
+          namePosition: { x: 50, y: 50 },
+          rolePosition: { x: 50, y: 60 },
+          nameFontSize: 28,
+          roleFontSize: 16,
+          roleLabel: role === "SPEAKER" ? "Ponente" : "Asistente",
+          ...seed,
+        })
+
+        const next: Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft> = {
+          ASSISTANT: defaults(undefined, "ASSISTANT"),
+          SPEAKER: defaults(undefined, "SPEAKER"),
+        }
+
+        const templatesList = Array.isArray(data.templates) ? data.templates : []
+
+        templatesList.forEach((tpl: any) => {
+          const role = (tpl.role || "ASSISTANT").toUpperCase() as "ASSISTANT" | "SPEAKER"
+          if (role === "ASSISTANT" || role === "SPEAKER") {
+            next[role] = defaults({
+              backgroundUrl: tpl.backgroundUrl ?? null,
+              backgroundImage: tpl.config?.backgroundImage ?? null,
+              fontFamily: tpl.fontFamily ?? "Inter",
+              textColor: tpl.textColor ?? "#0f172a",
+              accentColor: tpl.accentColor ?? "#2563eb",
+              namePosition: tpl.config?.namePosition ?? { x: 50, y: 50 },
+              rolePosition: tpl.config?.rolePosition ?? { x: 50, y: 60 },
+              nameFontSize: tpl.config?.nameFontSize ?? 28,
+              roleFontSize: tpl.config?.roleFontSize ?? 16,
+              roleLabel: tpl.config?.roleLabel ?? (role === "SPEAKER" ? "Ponente" : "Asistente"),
+            }, role)
+          }
+        })
+
+        if (templatesList.length === 0) {
+          const cached = readLocalTemplate(courseId)
+          if (cached) {
+            setTemplates(cached)
+            writeLocalTemplate(courseId, cached)
+          } else {
+            setTemplates(next)
+          }
+        } else {
+          setTemplates(next)
+          writeLocalTemplate(courseId, next)
+        }
+      } catch (error: any) {
+        // fallback to last known local copy if server failed
+        const cached = readLocalTemplate(courseId)
+        if (cached) {
+          setTemplates(cached)
+          toast.error(t("errorLoadingDetails"), { description: "Usando la última copia local" })
+        } else {
+          toast.error(t("errorLoadingDetails"), { description: error?.message })
+        }
+      } finally {
+        if (showSpinner) setLoadingTemplates(false)
+      }
+    },
+    [t],
+  )
 
   // Load certificates for the current course to map existence by DNI
   useEffect(() => {
@@ -79,14 +223,43 @@ export default function CourseDetailModal({
         if (!res.ok) return
         const list = data.certificates || []
         const map = new Map<string, boolean>()
-        for (const c of list) map.set(c.dni, true)
+        const detailMap = new Map<string, any>()
+        for (const c of list) {
+          map.set(c.dni, true)
+          detailMap.set(c.dni, c)
+        }
         setStudentCertificates(map)
+        setCertificatesByDni(detailMap)
       } catch {
         // silent fail; UI still allows manual actions
       }
     }
     loadCertificates()
   }, [detail?.id])
+
+  useEffect(() => {
+    if (!detail?.id) return
+    loadTemplates(Number(detail.id))
+  }, [detail?.id, loadTemplates])
+
+  useEffect(() => {
+    if (isOpen && detail?.id) {
+      loadTemplates(Number(detail.id))
+    }
+  }, [isOpen, detail?.id, loadTemplates])
+
+  // Scale live preview to match certificate modal base canvas while fitting sidebar width
+  useEffect(() => {
+    const handleResize = () => {
+      const baseWidth = 1400
+      const width = previewWrapperRef.current?.offsetWidth ?? baseWidth
+      const next = Math.min(1, width / baseWidth)
+      setPreviewScale(next)
+    }
+    handleResize()
+    window.addEventListener("resize", handleResize)
+    return () => window.removeEventListener("resize", handleResize)
+  }, [])
 
   const viewCertificate = async (enrollment: NonNullable<CourseDetailPayload["enrollments"]>[number]) => {
     try {
@@ -120,6 +293,8 @@ export default function CourseDetailModal({
         courseName: cert.courseName,
         completionDate: new Date(cert.completionDate).toLocaleDateString(),
         certificateNumber: cert.certificateNumber,
+        role: cert.role,
+        templateConfig: cert.templateConfig ?? null,
       }
       console.log('[viewCertificate] Setting cert data:', certData)
       setCertData(certData)
@@ -155,6 +330,7 @@ export default function CourseDetailModal({
       }
       
       toast.info(t("certificateDetailsTitle"), { description: t("certificateDisclaimer") })
+      const role = (enrollment.participantType || "").toLowerCase().includes("ponente") ? "SPEAKER" : "ASSISTANT"
       const body = {
         studentName: enrollment.studentName,
         dni: enrollment.dni,
@@ -162,6 +338,7 @@ export default function CourseDetailModal({
         completionDate: new Date().toISOString().slice(0,10),
         certificateNumber: `${courseId}-${enrollment.dni}-${Date.now()}`,
         status: "PENDING",
+        role,
         courseId,
       }
       const res = await fetch(`/api/certificates`, {
@@ -178,6 +355,13 @@ export default function CourseDetailModal({
         next.set(enrollment.dni, true)
         return next
       })
+      if (data?.certificate) {
+        setCertificatesByDni(prev => {
+          const next = new Map(prev)
+          next.set(enrollment.dni, data.certificate)
+          return next
+        })
+      }
     } catch (e: any) {
       toast.error(t("certificateDownloadError"), { description: t("certificateDownloadErrorDescription") })
     } finally {
@@ -185,22 +369,207 @@ export default function CourseDetailModal({
     }
   }
 
+  const handleInstructorCertificate = async () => {
+    if (!detail?.id) return
+    setInstructorCertLoading(true)
+    const instructorName = detail.instructor?.name || "Instructor"
+    const instructorDni = `INSTRUCTOR-${detail.id}`
+    const courseId = Number(detail.id)
+    try {
+      // Check existing
+      const checkRes = await fetch(`/api/certificates?dni=${encodeURIComponent(instructorDni)}&courseId=${courseId}`)
+      const checkData = await checkRes.json().catch(() => ({}))
+      if (checkRes.ok && checkData?.certificate) {
+        const cert = checkData.certificate
+        setCertData({
+          studentName: cert.studentName,
+          courseName: cert.courseName,
+          completionDate: new Date(cert.completionDate).toLocaleDateString(),
+          certificateNumber: cert.certificateNumber,
+          role: cert.role,
+          templateConfig: cert.templateConfig ?? null,
+        })
+        setShowCertModal(true)
+        return
+      }
+
+      const body = {
+        studentName: instructorName,
+        dni: instructorDni,
+        courseName: detail.title,
+        completionDate: new Date().toISOString().slice(0, 10),
+        certificateNumber: `${courseId}-${instructorDni}-${Date.now()}`,
+        status: "PENDING",
+        role: "SPEAKER",
+        courseId,
+      }
+
+      const res = await fetch(`/api/certificates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.message || "certificate_error")
+
+      const cert = data.certificate || body
+      setCertData({
+        studentName: cert.studentName,
+        courseName: cert.courseName,
+        completionDate: new Date(cert.completionDate).toLocaleDateString(),
+        certificateNumber: cert.certificateNumber,
+        role: cert.role,
+        templateConfig: cert.templateConfig ?? null,
+      })
+      setShowCertModal(true)
+      toast.success(t("certificateDownloadReady"))
+    } catch (error: any) {
+      toast.error(t("certificateDownloadError"), { description: error?.message })
+    } finally {
+      setInstructorCertLoading(false)
+    }
+  }
+
+  const deleteCertificate = async (enrollment: NonNullable<CourseDetailPayload["enrollments"]>[number]) => {
+    const cert = certificatesByDni.get(enrollment.dni)
+    if (!cert) {
+      toast.warning(t("noCertificateFound"), { description: t("generateCertificateFirst") })
+      return
+    }
+    const proceed = window.confirm(t("confirmDeleteCertificate") || "¿Estás seguro que deseas eliminar el certificado?")
+    if (!proceed) return
+
+    try {
+      const res = await fetch(`/api/certificates/${cert.id}`, { method: "DELETE" })
+      if (!res.ok) throw new Error("delete_failed")
+      toast.success(t("deleted"))
+      setStudentCertificates(prev => {
+        const next = new Map(prev)
+        next.delete(enrollment.dni)
+        return next
+      })
+      setCertificatesByDni(prev => {
+        const next = new Map(prev)
+        next.delete(enrollment.dni)
+        return next
+      })
+    } catch (error: any) {
+      toast.error(t("errorSaving"), { description: error?.message })
+    }
+  }
+
+  const updateTemplateDraft = (role: "ASSISTANT" | "SPEAKER", patch: Partial<CertificateTemplateDraft>) => {
+    setTemplates((prev) => ({
+      ...prev,
+      [role]: {
+        ...prev[role],
+        ...patch,
+      },
+    }))
+  }
+
+  const fileToBase64 = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = reject
+      reader.readAsDataURL(file)
+    })
+
+  const handleTemplateFile = async (role: "ASSISTANT" | "SPEAKER", file?: File | null) => {
+    if (!file) return
+    const base64 = await fileToBase64(file)
+    updateTemplateDraft(role, { backgroundImage: base64, backgroundUrl: null })
+  }
+
+  const saveTemplate = async (role: "ASSISTANT" | "SPEAKER") => {
+    if (!detail?.id) return
+    try {
+      setLoadingTemplates(true)
+      const draft = templates[role]
+      const roleLabel = role === "SPEAKER" ? "Ponente" : "Asistente"
+      const payload = {
+        courseId: Number(detail.id),
+        role,
+        backgroundImage: draft.backgroundImage || undefined,
+        backgroundUrl: draft.backgroundImage ? undefined : draft.backgroundUrl || undefined,
+        fontFamily: draft.fontFamily,
+        textColor: draft.textColor,
+        accentColor: draft.accentColor,
+        namePositionX: draft.namePosition.x,
+        namePositionY: draft.namePosition.y,
+        rolePositionX: draft.rolePosition.x,
+        rolePositionY: draft.rolePosition.y,
+        nameFontSize: draft.nameFontSize,
+        roleFontSize: draft.roleFontSize,
+        roleLabel,
+      }
+
+      const res = await fetch("/api/certificate-templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.message || "template_save_error")
+
+      const tpl = data.template || {}
+      updateTemplateDraft(role, {
+        backgroundUrl: tpl.backgroundUrl ?? draft.backgroundUrl ?? null,
+        backgroundImage: tpl.config?.backgroundImage ?? null,
+        fontFamily: tpl.fontFamily ?? draft.fontFamily,
+        textColor: tpl.textColor ?? draft.textColor,
+        accentColor: tpl.accentColor ?? draft.accentColor,
+        namePosition: tpl.config?.namePosition ?? draft.namePosition,
+        rolePosition: tpl.config?.rolePosition ?? draft.rolePosition,
+        nameFontSize: tpl.config?.nameFontSize ?? draft.nameFontSize,
+        roleFontSize: tpl.config?.roleFontSize ?? draft.roleFontSize,
+        roleLabel: tpl.config?.roleLabel ?? roleLabel,
+      })
+      await loadTemplates(Number(detail.id), { showSpinner: false })
+      writeLocalTemplate(Number(detail.id), {
+        ...templates,
+        [role]: {
+          backgroundUrl: tpl.backgroundUrl ?? draft.backgroundUrl ?? null,
+          backgroundImage: tpl.config?.backgroundImage ?? null,
+          fontFamily: tpl.fontFamily ?? draft.fontFamily,
+          textColor: tpl.textColor ?? draft.textColor,
+          accentColor: tpl.accentColor ?? draft.accentColor,
+          namePosition: tpl.config?.namePosition ?? draft.namePosition,
+          rolePosition: tpl.config?.rolePosition ?? draft.rolePosition,
+          nameFontSize: tpl.config?.nameFontSize ?? draft.nameFontSize,
+          roleFontSize: tpl.config?.roleFontSize ?? draft.roleFontSize,
+          roleLabel: tpl.config?.roleLabel ?? roleLabel,
+        },
+      })
+      toast.success(t("changesSaved"))
+    } catch (error: any) {
+      toast.error(t("errorSaving"), { description: error?.message })
+    } finally {
+      setLoadingTemplates(false)
+    }
+  }
+
+  const fontOptions = ["Inter", "Playfair Display", "Merriweather", "Montserrat", "Roboto Slab", "Poppins", "Nunito"]
+  const activeTemplate = templates[activeRole]
+  const previewRoleLabel = activeRole === "SPEAKER" ? t("speaker") : t("assistant")
+
   return (
     <div className={`fixed inset-0 z-50 ${isOpen ? 'flex' : 'hidden'} items-center justify-center`}>
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-card border border-border rounded-2xl shadow-2xl w-[96vw] max-w-[1280px] max-h-[92vh] overflow-hidden">
-        <div className="border-b border-border px-6 py-4 flex items-center justify-between bg-background/60 backdrop-blur">
-          <div>
+      <div className="relative bg-card border border-border shadow-2xl w-screen h-screen max-w-none max-h-none rounded-none overflow-hidden">
+        <div className="border-b border-border px-6 py-4 flex items-center justify-between bg-background/90 backdrop-blur sticky top-0 z-20">
+          <div className="space-y-1">
             <h2 className="text-xl md:text-2xl font-bold text-foreground">{t("admin.courseDetails")}</h2>
             {detail && (
-              <p className="text-sm text-muted-foreground">{detail.title} • {detail.instructor.name}</p>
+              <p className="text-sm text-muted-foreground leading-tight">{detail.title} • {detail.instructor.name}</p>
             )}
           </div>
           <button onClick={onClose} aria-label="close" className="p-2 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-foreground">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4 overflow-y-auto h-[calc(100vh-72px)]">
           {/* Compact course info - horizontal cards */}
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
@@ -214,7 +583,7 @@ export default function CourseDetailModal({
               </button>
             </div>
           ) : (
-            <div className="bg-background border border-border rounded-xl p-4">
+            <div className="bg-background border border-border rounded-xl p-4 shadow-sm">
               <h3 className="text-base font-semibold text-foreground mb-3">{t("basicInfo")}</h3>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 text-sm">
                 <div className="bg-card p-2 rounded border border-border">
@@ -252,8 +621,8 @@ export default function CourseDetailModal({
           
           {/* Enrollments - full width */}
           {detail && (
-            <div className="border border-border rounded-xl overflow-hidden bg-background">
-              <div className="p-3 border-b border-border bg-background/50">
+            <div className="border border-border rounded-xl overflow-hidden bg-background shadow-sm">
+              <div className="p-3 border-b border-border bg-background/70 backdrop-blur">
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
                       <Users className="w-4 h-4" />
@@ -303,7 +672,7 @@ export default function CourseDetailModal({
                     </div>
                   </div>
                   {detail.enrollments && detail.enrollments.length > 0 ? (
-                    <div className="overflow-x-auto overflow-y-auto max-h-[55vh] relative">
+                    <div className="overflow-x-auto overflow-y-auto max-h-[55vh] relative rounded-lg">
                       <table className="w-full text-xs">
                         <thead className="sticky top-0 z-10 border-b border-border bg-background shadow-sm">
                           <tr>
@@ -387,6 +756,14 @@ export default function CourseDetailModal({
                                       <BadgeCheck className="w-3 h-3" />
                                     )}
                                   </button>
+                                  <button
+                                    onClick={() => deleteCertificate(enrollment)}
+                                    disabled={!studentCertificates.get(enrollment.dni)}
+                                    title={t("deleteCertificate")}
+                                    className="inline-flex items-center justify-center p-1 border border-border rounded hover:bg-destructive/10 disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -428,6 +805,244 @@ export default function CourseDetailModal({
                     </div>
                   )}
                 </div>
+            </div>
+          )}
+
+          {detail && (
+            <div className="border border-border rounded-xl bg-background p-4 shadow-sm">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <BadgeCheck className="w-4 h-4 text-primary" />
+                  <h3 className="text-base font-semibold text-foreground">{t("certificateTemplate")}</h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-border p-1 bg-background">
+                    {(["ASSISTANT", "SPEAKER"] as const).map((role) => (
+                      <button
+                        key={role}
+                        onClick={() => setActiveRole(role)}
+                        className={`px-3 py-1 text-xs rounded-md ${activeRole === role ? "bg-primary text-primary-foreground" : "text-foreground"}`}
+                      >
+                        {role === "SPEAKER" ? t("speaker") : t("assistant")}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={handleInstructorCertificate}
+                    className="px-3 py-1.5 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    disabled={instructorCertLoading}
+                  >
+                    {instructorCertLoading ? t("loading") : "Certificado ponente"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div className="border border-dashed border-border rounded-lg p-3 bg-muted/30 shadow-sm">
+                  <p className="text-xs text-muted-foreground mb-2">{t("livePreview")}</p>
+                  <div ref={previewWrapperRef} className="w-full overflow-auto">
+                    <div
+                      className="relative"
+                      style={{
+                        width: "1400px",
+                        height: `${(1400 * 210) / 297}px`,
+                        transform: `scale(${previewScale})`,
+                        transformOrigin: "top left",
+                        fontFamily: activeTemplate.fontFamily,
+                        color: activeTemplate.textColor,
+                      }}
+                    >
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          backgroundImage: activeTemplate.backgroundImage
+                            ? `url(${activeTemplate.backgroundImage})`
+                            : activeTemplate.backgroundUrl
+                            ? `url(${activeTemplate.backgroundUrl})`
+                            : undefined,
+                          backgroundSize: "cover",
+                          backgroundRepeat: "no-repeat",
+                          backgroundPosition: "center",
+                        }}
+                      />
+                      <p
+                        className="absolute font-bold drop-shadow"
+                        style={{
+                          left: `${activeTemplate.namePosition.x}%`,
+                          top: `${activeTemplate.namePosition.y}%`,
+                          transform: "translate(-50%, -50%)",
+                          color: activeTemplate.textColor,
+                          textShadow: "0 1px 4px rgba(0,0,0,0.4)",
+                          whiteSpace: "nowrap",
+                          fontSize: `${activeTemplate.nameFontSize}px`,
+                        }}
+                      >
+                        Nombre Completo
+                      </p>
+                      <p
+                        className="absolute font-semibold uppercase drop-shadow"
+                        style={{
+                          left: `${activeTemplate.rolePosition.x}%`,
+                          top: `${activeTemplate.rolePosition.y}%`,
+                          transform: "translate(-50%, -50%)",
+                          color: activeTemplate.accentColor,
+                          textShadow: "0 1px 4px rgba(0,0,0,0.35)",
+                          whiteSpace: "nowrap",
+                          fontSize: `${activeTemplate.roleFontSize}px`,
+                        }}
+                      >
+                        {activeRole === "SPEAKER" ? t("speaker") : t("assistant")}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("backgroundImage")}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleTemplateFile(activeRole, e.target.files?.[0])}
+                        className="text-xs"
+                      />
+                      <span className="text-xs text-muted-foreground">{t("backgroundHint")}</span>
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("fontFamily")}</span>
+                      <select
+                        value={activeTemplate.fontFamily}
+                        onChange={(e) => updateTemplateDraft(activeRole, { fontFamily: e.target.value })}
+                        className="px-2 py-1.5 text-sm bg-background border border-border rounded-lg"
+                      >
+                        {fontOptions.map((font) => (
+                          <option key={font} value={font}>
+                            {font}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("accentColor")}</span>
+                      <input
+                        type="color"
+                        value={activeTemplate.accentColor}
+                        onChange={(e) => updateTemplateDraft(activeRole, { accentColor: e.target.value })}
+                        className="h-10 w-full rounded border border-border bg-background"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("textColor")}</span>
+                      <input
+                        type="color"
+                        value={activeTemplate.textColor}
+                        onChange={(e) => updateTemplateDraft(activeRole, { textColor: e.target.value })}
+                        className="h-10 w-full rounded border border-border bg-background"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("studentName")}</span>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={activeTemplate.namePosition.x}
+                          onChange={(e) =>
+                            updateTemplateDraft(activeRole, {
+                              namePosition: { ...activeTemplate.namePosition, x: Number(e.target.value) },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded border border-border bg-background"
+                          placeholder="X"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={activeTemplate.namePosition.y}
+                          onChange={(e) =>
+                            updateTemplateDraft(activeRole, {
+                              namePosition: { ...activeTemplate.namePosition, y: Number(e.target.value) },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded border border-border bg-background"
+                          placeholder="Y"
+                        />
+                      </div>
+                      <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("assistant")}/{t("speaker")}</span>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={activeTemplate.rolePosition.x}
+                          onChange={(e) =>
+                            updateTemplateDraft(activeRole, {
+                              rolePosition: { ...activeTemplate.rolePosition, x: Number(e.target.value) },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded border border-border bg-background"
+                          placeholder="X"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={activeTemplate.rolePosition.y}
+                          onChange={(e) =>
+                            updateTemplateDraft(activeRole, {
+                              rolePosition: { ...activeTemplate.rolePosition, y: Number(e.target.value) },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded border border-border bg-background"
+                          placeholder="Y"
+                        />
+                      </div>
+                      <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("nameFontSize")}</span>
+                      <input
+                        type="number"
+                        min={8}
+                        max={96}
+                        value={activeTemplate.nameFontSize}
+                        onChange={(e) => updateTemplateDraft(activeRole, { nameFontSize: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded border border-border bg-background"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground">
+                      <span className="font-semibold">{t("roleFontSize")}</span>
+                      <input
+                        type="number"
+                        min={8}
+                        max={96}
+                        value={activeTemplate.roleFontSize}
+                        onChange={(e) => updateTemplateDraft(activeRole, { roleFontSize: Number(e.target.value) })}
+                        className="w-full px-3 py-2 rounded border border-border bg-background"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex justify-end gap-2 sticky bottom-0 bg-background/80 backdrop-blur pt-2">
+                    <button
+                      onClick={() => saveTemplate(activeRole)}
+                      disabled={loadingTemplates}
+                      className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50 text-sm"
+                    >
+                      {loadingTemplates ? t("saving") : t("save")}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>

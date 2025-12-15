@@ -13,6 +13,8 @@ interface Certificate {
   completionDate: string
   certificateNumber: string
   status: "verified" | "pending" | "invalid"
+  role?: string
+  templateConfig?: any
 }
 
 interface CertificateVerificationProps {
@@ -45,6 +47,8 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
           ...data.certificate,
           completionDate: new Date(data.certificate.completionDate).toLocaleDateString(),
           status: (data.certificate.status ?? "verified").toLowerCase(),
+          role: data.certificate.role,
+          templateConfig: data.certificate.templateConfig ?? null,
         }
         setSearchResult(normalized)
       } else {

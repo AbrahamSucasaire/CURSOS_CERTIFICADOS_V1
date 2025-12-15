@@ -5,6 +5,7 @@ import { query, queryOne, execute } from "@/lib/mysql"
 import { parseJsonBody, handleRouteError, buildSuccessResponse, HttpError } from "@/lib/api-utils"
 
 const STATUS_VALUES = ["VERIFIED", "PENDING", "INVALID"] as const
+const ROLE_VALUES = ["ASSISTANT", "SPEAKER"] as const
 
 const CertificateCreateSchema = z.object({
   id: z.string().uuid().optional(),
@@ -19,6 +20,13 @@ const CertificateCreateSchema = z.object({
     .default("PENDING")
     .transform((value) => value.toUpperCase())
     .refine((value) => STATUS_VALUES.includes(value as (typeof STATUS_VALUES)[number]), "invalid_status"),
+  role: z
+    .string()
+    .trim()
+    .default("ASSISTANT")
+    .transform((value) => value.toUpperCase())
+    .refine((value) => ROLE_VALUES.includes(value as (typeof ROLE_VALUES)[number]), "invalid_role"),
+  templateConfig: z.record(z.any()).optional(),
   courseId: z.number({ invalid_type_error: "course_id_must_be_number" }).int().positive(),
 })
 
@@ -27,6 +35,16 @@ const CertificateUpdateSchema = CertificateCreateSchema.partial().refine(
   "no_fields_to_update",
 )
 
+function normalizeCertificate(row: any) {
+  const templateConfig = typeof row.templateConfig === "string" ? JSON.parse(row.templateConfig) : row.templateConfig
+  return {
+    ...row,
+    role: row.role ?? "ASSISTANT",
+    templateConfig: templateConfig ?? null,
+    completionDate: new Date(row.completionDate).toISOString(),
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
@@ -34,9 +52,16 @@ export async function GET(request: NextRequest) {
     const courseId = searchParams.get("courseId")?.trim()
 
     if (dni) {
+      const params: unknown[] = [dni]
+      let where = "dni = ?"
+      if (courseId) {
+        where = `${where} AND courseId = ?`
+        params.push(courseId)
+      }
+
       const certificate = await queryOne(
-        "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, courseId, createdAt, updatedAt FROM Certificate WHERE dni = ?",
-        [dni],
+        `SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE ${where}`,
+        params,
       )
 
       if (!certificate) {
@@ -44,23 +69,22 @@ export async function GET(request: NextRequest) {
       }
 
       return buildSuccessResponse({
-        certificate: {
-          ...certificate,
-          completionDate: new Date(certificate.completionDate).toISOString(),
-        },
+        certificate: normalizeCertificate(certificate),
       })
     }
 
+    const LIMIT = 1000
     const certificates = courseId
       ? await query(
-          "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, courseId, createdAt, updatedAt FROM Certificate WHERE courseId = ? ORDER BY createdAt DESC",
-          [courseId],
+          "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE courseId = ? ORDER BY id DESC LIMIT ?",
+          [courseId, LIMIT],
         )
       : await query(
-          "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, courseId, createdAt, updatedAt FROM Certificate ORDER BY createdAt DESC",
+          "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate ORDER BY id DESC LIMIT ?",
+          [LIMIT],
         )
 
-    return buildSuccessResponse({ certificates })
+    return buildSuccessResponse({ certificates: certificates.map(normalizeCertificate) })
   } catch (error) {
     return handleRouteError(error, "api/certificates#get")
   }
@@ -75,10 +99,27 @@ export async function POST(request: NextRequest) {
       throw new HttpError(404, "course_not_found")
     }
 
+    const role = payload.role as (typeof ROLE_VALUES)[number]
+    const template = await queryOne(
+      "SELECT backgroundUrl, fontFamily, textColor, accentColor, config FROM CertificateTemplate WHERE courseId = ? AND role = ?",
+      [payload.courseId, role],
+    )
+
+    const parsedTemplateConfig = template
+      ? {
+          backgroundUrl: template.backgroundUrl,
+          fontFamily: template.fontFamily,
+          textColor: template.textColor,
+          accentColor: template.accentColor,
+          ...(typeof template.config === "string" ? JSON.parse(template.config) : template.config),
+        }
+      : null
+
+    const templateConfig = payload.templateConfig ?? parsedTemplateConfig
     const certificateId = payload.id ?? randomUUID()
 
     await execute(
-      "INSERT INTO Certificate (id, studentName, dni, courseName, completionDate, certificateNumber, status, courseId) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO Certificate (id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         certificateId,
         payload.studentName,
@@ -87,16 +128,18 @@ export async function POST(request: NextRequest) {
         payload.completionDate,
         payload.certificateNumber,
         payload.status ?? "PENDING",
+        role,
+        templateConfig ? JSON.stringify(templateConfig) : null,
         payload.courseId,
       ],
     )
 
     const certificate = await queryOne(
-      "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, courseId, createdAt, updatedAt FROM Certificate WHERE id = ?",
+      "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE id = ?",
       [certificateId],
     )
 
-    return buildSuccessResponse({ certificate }, 201)
+    return buildSuccessResponse({ certificate: certificate ? normalizeCertificate(certificate) : null }, 201)
   } catch (error: any) {
     if (error?.code === "ER_DUP_ENTRY") {
       return handleRouteError(new HttpError(409, "certificate_exists"), "api/certificates#post")

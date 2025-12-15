@@ -9,7 +9,7 @@ interface RouteParams {
 
 async function ensureCertificate(id: string) {
   const certificate = await queryOne(
-    "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, courseId, createdAt, updatedAt FROM Certificate WHERE id = ?",
+    "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE id = ?",
     [id],
   )
 
@@ -20,12 +20,22 @@ async function ensureCertificate(id: string) {
   return certificate
 }
 
+function normalizeCertificate(row: any) {
+  const templateConfig = typeof row.templateConfig === "string" ? JSON.parse(row.templateConfig) : row.templateConfig
+  return {
+    ...row,
+    role: row.role ?? "ASSISTANT",
+    templateConfig: templateConfig ?? null,
+    completionDate: new Date(row.completionDate).toISOString(),
+  }
+}
+
 export async function GET(_request: NextRequest, { params }: RouteParams) {
   const { id } = await params
 
   try {
     const certificate = await ensureCertificate(id)
-    return buildSuccessResponse({ certificate })
+    return buildSuccessResponse({ certificate: normalizeCertificate(certificate) })
   } catch (error) {
     return handleRouteError(error, "api/certificates/:id#get")
   }
@@ -78,6 +88,16 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       values.push(payload.status)
     }
 
+    if (payload.role !== undefined) {
+      updates.push("role = ?")
+      values.push(payload.role)
+    }
+
+    if (payload.templateConfig !== undefined) {
+      updates.push("templateConfig = ?")
+      values.push(payload.templateConfig ? JSON.stringify(payload.templateConfig) : null)
+    }
+
     if (payload.courseId !== undefined) {
       updates.push("courseId = ?")
       values.push(payload.courseId)
@@ -92,7 +112,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     await execute(`UPDATE Certificate SET ${updates.join(", ")} WHERE id = ?`, values)
 
     const certificate = await ensureCertificate(id)
-    return buildSuccessResponse({ certificate })
+    return buildSuccessResponse({ certificate: normalizeCertificate(certificate) })
   } catch (error: any) {
     if (error?.code === "ER_DUP_ENTRY") {
       return handleRouteError(new HttpError(409, "certificate_exists"), "api/certificates/:id#put")
