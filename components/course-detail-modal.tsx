@@ -18,6 +18,8 @@ type CertificateTemplateDraft = {
   nameFontSize: number
   roleFontSize: number
   roleLabel: string
+  qrPosition: { x: number; y: number }
+  qrSize: number
 }
 
 interface CourseDetailModalProps {
@@ -93,6 +95,8 @@ export default function CourseDetailModal({
       nameFontSize: 28,
       roleFontSize: 16,
       roleLabel: "Asistente",
+      qrPosition: { x: 13, y: 54 },
+      qrSize: 220,
     },
     SPEAKER: {
       backgroundImage: null,
@@ -105,6 +109,8 @@ export default function CourseDetailModal({
       nameFontSize: 28,
       roleFontSize: 16,
       roleLabel: "Ponente",
+      qrPosition: { x: 13, y: 54 },
+      qrSize: 220,
     },
   })
   const [activeRole, setActiveRole] = useState<"ASSISTANT" | "SPEAKER">("ASSISTANT")
@@ -161,6 +167,8 @@ export default function CourseDetailModal({
           nameFontSize: 28,
           roleFontSize: 16,
           roleLabel: role === "SPEAKER" ? "Ponente" : "Asistente",
+          qrPosition: { x: 13, y: 54 },
+          qrSize: 220,
           ...seed,
         })
 
@@ -185,6 +193,8 @@ export default function CourseDetailModal({
               nameFontSize: tpl.config?.nameFontSize ?? 28,
               roleFontSize: tpl.config?.roleFontSize ?? 16,
               roleLabel: tpl.config?.roleLabel ?? (role === "SPEAKER" ? "Ponente" : "Asistente"),
+              qrPosition: tpl.config?.qrPosition ?? { x: 88, y: 82 },
+              qrSize: tpl.config?.qrSize ?? 110,
             }, role)
           }
         })
@@ -521,6 +531,9 @@ export default function CourseDetailModal({
         nameFontSize: draft.nameFontSize,
         roleFontSize: draft.roleFontSize,
         roleLabel,
+        qrPositionX: draft.qrPosition.x,
+        qrPositionY: draft.qrPosition.y,
+        qrSize: draft.qrSize,
       }
 
       const res = await fetch("/api/certificate-templates", {
@@ -543,6 +556,8 @@ export default function CourseDetailModal({
         nameFontSize: tpl.config?.nameFontSize ?? draft.nameFontSize,
         roleFontSize: tpl.config?.roleFontSize ?? draft.roleFontSize,
         roleLabel: tpl.config?.roleLabel ?? roleLabel,
+        qrPosition: tpl.config?.qrPosition ?? draft.qrPosition,
+        qrSize: tpl.config?.qrSize ?? draft.qrSize,
       })
       await loadTemplates(Number(detail.id), { showSpinner: false })
       writeLocalTemplate(Number(detail.id), {
@@ -558,6 +573,8 @@ export default function CourseDetailModal({
           nameFontSize: tpl.config?.nameFontSize ?? draft.nameFontSize,
           roleFontSize: tpl.config?.roleFontSize ?? draft.roleFontSize,
           roleLabel: tpl.config?.roleLabel ?? roleLabel,
+          qrPosition: tpl.config?.qrPosition ?? draft.qrPosition,
+          qrSize: tpl.config?.qrSize ?? draft.qrSize,
         },
       })
       toast.success(t("changesSaved"))
@@ -841,7 +858,7 @@ export default function CourseDetailModal({
                   className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-full bg-primary text-primary-foreground shadow-md hover:bg-primary/90"
                 >
                   <Edit3 className="w-4 h-4" />
-                  {t("edit") || "Editar"}
+                  {t("edit") || "Edit"}
                 </button>
               </div>
 
@@ -900,6 +917,30 @@ export default function CourseDetailModal({
                       >
                         {previewRoleLabel}
                       </p>
+                      <div
+                        className="absolute"
+                        style={{
+                          left: `${activeTemplate.qrPosition.x}%`,
+                          top: `${activeTemplate.qrPosition.y}%`,
+                          transform: "translate(-50%, -50%)",
+                          padding: "10px",
+                          backgroundColor: "#ffffff",
+                          borderRadius: "12px",
+                          boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
+                        }}
+                      >
+                        <img
+                          src={`https://api.qrserver.com/v1/create-qr-code/?size=${activeTemplate.qrSize}x${activeTemplate.qrSize}&data=PREVIEW`}
+                          alt="qr-preview"
+                          style={{
+                            width: `${activeTemplate.qrSize}px`,
+                            height: `${activeTemplate.qrSize}px`,
+                            objectFit: "contain",
+                            display: "block",
+                          }}
+                          crossOrigin="anonymous"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -937,7 +978,7 @@ export default function CourseDetailModal({
                 className="px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-2 rounded-full bg-primary text-primary-foreground shadow-xl hover:bg-primary/90 ring-4 ring-primary/40 drop-shadow-lg"
               >
                 {controlsOpen ? <X className="w-4 h-4" /> : <Edit3 className="w-4 h-4" />}
-                <span>{controlsOpen ? t("close") || "Cerrar" : t("edit") || "Editar"}</span>
+                <span>{controlsOpen ? t("close") || "Close" : t("edit") || "Edit"}</span>
               </button>
             </div>
             <div
@@ -960,7 +1001,7 @@ export default function CourseDetailModal({
                 </div>
                 <div className="p-3 space-y-4 max-h-[72vh] overflow-y-auto pr-1">
                   <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
-                    <span>{t("assistant")}/{t("speaker")} • {t("dragToMove") || "Arrastra la barra superior para mover"}</span>
+                    <span>{t("assistant")}/{t("speaker")} • {t("dragToMove") || "Drag the top bar to move"}</span>
                     <span className="text-[11px] text-foreground font-semibold">{t("save")}: {activeRole === "SPEAKER" ? t("speaker") : t("assistant")}</span>
                   </div>
 
@@ -970,13 +1011,18 @@ export default function CourseDetailModal({
                       <span className="text-muted-foreground">1400px • A4</span>
                     </div>
                     <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => handleTemplateFile(activeRole, e.target.files?.[0])}
-                        className="text-xs"
-                      />
-                      <span className="text-xs text-muted-foreground">{t("backgroundHint")}</span>
+                      <div className="border-2 border-dashed border-primary/50 bg-primary/5 rounded-lg p-3 flex items-center justify-between gap-3">
+                        <div className="flex flex-col text-xs">
+                          <span className="font-semibold text-foreground">{t("backgroundImage")}</span>
+                          <span className="text-muted-foreground">{t("backgroundHint")}</span>
+                        </div>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleTemplateFile(activeRole, e.target.files?.[0])}
+                          className="text-xs"
+                        />
+                      </div>
                     </label>
                     <label className="flex flex-col gap-2 text-sm text-foreground">
                       <span className="font-semibold">{t("fontFamily")}</span>
@@ -1112,6 +1158,57 @@ export default function CourseDetailModal({
                           />
                         </div>
                         <span className="text-xs text-muted-foreground">{t("positionHint")}</span>
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm text-foreground md:col-span-2">
+                        <span className="font-semibold">QR</span>
+                        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                          <div className="flex gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={activeTemplate.qrPosition.x}
+                              onChange={(e) =>
+                                updateTemplateDraft(activeRole, {
+                                  qrPosition: { ...activeTemplate.qrPosition, x: Number(e.target.value) },
+                                })
+                              }
+                              className="w-full px-3 py-2 rounded border border-border bg-background"
+                              placeholder="X"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={activeTemplate.qrPosition.y}
+                              onChange={(e) =>
+                                updateTemplateDraft(activeRole, {
+                                  qrPosition: { ...activeTemplate.qrPosition, y: Number(e.target.value) },
+                                })
+                              }
+                              className="w-full px-3 py-2 rounded border border-border bg-background"
+                              placeholder="Y"
+                            />
+                          </div>
+                          <input
+                            type="number"
+                            min={40}
+                            max={400}
+                            value={activeTemplate.qrSize}
+                            onChange={(e) => {
+                              const raw = Number(e.target.value)
+                              updateTemplateDraft(activeRole, { qrSize: Number.isFinite(raw) ? raw : activeTemplate.qrSize })
+                            }}
+                            onBlur={(e) => {
+                              const raw = Number(e.target.value)
+                              const clamped = Number.isFinite(raw) ? Math.min(400, Math.max(40, raw)) : 110
+                              updateTemplateDraft(activeRole, { qrSize: clamped })
+                            }}
+                            className="w-full px-3 py-2 rounded border border-border bg-background"
+                            placeholder="Tamaño"
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground">Posición (X/Y en %) y tamaño en px (40-400)</span>
                       </label>
                     </div>
                   </div>

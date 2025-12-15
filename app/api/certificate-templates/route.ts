@@ -24,6 +24,9 @@ const TemplateSaveSchema = z.object({
   nameFontSize: z.number().min(6).max(200),
   roleFontSize: z.number().min(6).max(200),
   roleLabel: z.string().trim().min(1).max(100).default("Asistente"),
+  qrPositionX: z.number().min(0).max(100).default(13),
+  qrPositionY: z.number().min(0).max(100).default(54),
+  qrSize: z.number().min(10).max(800).default(220),
 })
 
 function normalizeTemplate(row: any) {
@@ -77,6 +80,8 @@ export async function POST(request: NextRequest) {
       nameFontSize: payload.nameFontSize,
       roleFontSize: payload.roleFontSize,
       roleLabel: payload.roleLabel,
+      qrPosition: { x: payload.qrPositionX, y: payload.qrPositionY },
+      qrSize: payload.qrSize,
     }
 
     const existing = await queryOne(

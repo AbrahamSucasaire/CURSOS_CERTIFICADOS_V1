@@ -59,6 +59,8 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
       rolePosition: cfg.rolePosition || { x: 50, y: 60 },
       nameFontSize: cfg.nameFontSize || 28,
       roleFontSize: cfg.roleFontSize || 16,
+      qrPosition: cfg.qrPosition || { x: 13, y: 54 },
+      qrSize: cfg.qrSize || 220,
       roleLabel: roleLabelResolved,
       nameUpper: studentNameUpper,
     }
@@ -269,6 +271,30 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
                   >
                     {template.roleLabel}
                   </p>
+                  <div
+                    className="absolute"
+                    style={{
+                      left: `${template.qrPosition.x}%`,
+                      top: `${template.qrPosition.y}%`,
+                      transform: "translate(-50%, -50%)",
+                      padding: "10px",
+                      backgroundColor: "#ffffff",
+                      borderRadius: "12px",
+                      boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
+                    }}
+                  >
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=${template.qrSize}x${template.qrSize}&data=${encodeURIComponent(certificateData.certificateNumber)}`}
+                      alt="certificate-qr"
+                      style={{
+                        width: `${template.qrSize}px`,
+                        height: `${template.qrSize}px`,
+                        objectFit: "contain",
+                        display: "block",
+                      }}
+                      crossOrigin="anonymous"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
