@@ -2,7 +2,7 @@
 
 import { useRef, useState, useMemo, useEffect } from "react"
 import { toPng } from "html-to-image"
-import { Download, FileText } from "lucide-react"
+import { FileText, Printer, Info } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/use-toast"
@@ -23,7 +23,8 @@ interface CertificateModalProps {
 
 export default function CertificateModal({ isOpen, onClose, certificateData }: CertificateModalProps) {
   const { t } = useLanguage()
-  const [isDownloading, setIsDownloading] = useState(false)
+  const [isPrinting, setIsPrinting] = useState(false)
+  const [showInfo, setShowInfo] = useState(false)
   const previewRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1)
 
@@ -33,8 +34,8 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
       if (typeof window === "undefined") return
       const baseWidth = 1400
       const baseHeight = (1400 * 210) / 297
-      const availableW = Math.max(320, window.innerWidth - 120) // allow dialog padding
-      const availableH = Math.max(320, window.innerHeight - 240) // leave room for header/actions
+      const availableW = Math.max(320, window.innerWidth - 8)
+      const availableH = Math.max(320, window.innerHeight - 140) // header + actions padding
       const next = Math.min(1, availableW / baseWidth, availableH / baseHeight)
       setScale(next)
     }
@@ -45,6 +46,8 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
 
   const template = useMemo(() => {
     const cfg = certificateData?.templateConfig || {}
+    const studentNameUpper = (certificateData?.studentName || "").toUpperCase()
+    const roleLabelResolved = cfg.roleLabel || (certificateData?.role === "SPEAKER" ? t("speaker") : t("assistant"))
     return {
       backgroundImage: cfg.backgroundImage || undefined,
       backgroundUrl: (!cfg.backgroundImage && cfg.backgroundUrl) ? cfg.backgroundUrl : undefined,
@@ -55,67 +58,164 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
       rolePosition: cfg.rolePosition || { x: 50, y: 60 },
       nameFontSize: cfg.nameFontSize || 28,
       roleFontSize: cfg.roleFontSize || 16,
-      roleLabel: cfg.roleLabel || (certificateData?.role === "SPEAKER" ? t("speaker") : t("assistant")),
+      roleLabel: roleLabelResolved,
+      nameUpper: studentNameUpper,
     }
   }, [certificateData?.role, certificateData?.templateConfig, t])
 
-  const handleDownload = async () => {
+  const handlePrintPdf = async () => {
     if (!certificateData || !previewRef.current) {
       return
     }
 
-    setIsDownloading(true)
+    setIsPrinting(true)
     try {
       const image = await toPng(previewRef.current, {
         cacheBust: true,
-        pixelRatio: 2,
+        pixelRatio: 4,
         backgroundColor: "#ffffff",
+        fetchRequestInit: { mode: "cors", credentials: "omit" },
+        imagePlaceholder: "data:image/png;base64,iVBORw0KGgo=", // tiny transparent placeholder to avoid null images
       })
-      const anchor = document.createElement("a")
-      const baseName = (certificateData.certificateNumber || `${certificateData.studentName}-${certificateData.courseName}` || "certificate")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, "")
 
-      anchor.href = image
-      anchor.download = `${baseName || "certificate"}.png`
-      document.body.appendChild(anchor)
-      anchor.click()
-      document.body.removeChild(anchor)
+      // Use hidden iframe to avoid popup blockers and still trigger print
+      const iframe = document.createElement("iframe")
+      iframe.style.position = "fixed"
+      iframe.style.right = "0"
+      iframe.style.bottom = "0"
+      iframe.style.width = "0"
+      iframe.style.height = "0"
+      iframe.style.border = "0"
+      document.body.appendChild(iframe)
 
-      toast({
-        title: t("certificateDownloadReady"),
-        description: t("certificateDownloadReadyDescription"),
-      })
-    } catch (error) {
-      console.error("[CertificateModal] Failed to download certificate", error)
+      const doc = iframe.contentDocument || iframe.contentWindow?.document
+      if (!doc) throw new Error("iframe_document_unavailable")
+
+      doc.open()
+      doc.write(`
+        <html>
+          <head>
+            <style>
+              @page { size: A4 landscape; margin: 0; }
+              body { margin: 0; padding: 0; display: flex; align-items: center; justify-content: center; background: #fff; }
+              img { width: 100%; height: auto; }
+              .page { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+            </style>
+          </head>
+          <body>
+            <div class="page">
+              <img id="cert-img" src="${image}" alt="certificate" />
+            </div>
+          </body>
+        </html>
+      `)
+      doc.close()
+
+      const img = doc.getElementById("cert-img") as HTMLImageElement | null
+      if (img) {
+        img.onload = () => {
+          iframe.contentWindow?.focus()
+          iframe.contentWindow?.print()
+          setTimeout(() => {
+            iframe.remove()
+          }, 500)
+        }
+        img.onerror = () => {
+          iframe.remove()
+          throw new Error("image_load_failed")
+        }
+      }
+    } catch (error: any) {
+      console.error("[CertificateModal] Failed to generate PDF", error)
+      // Fallback: download PNG to avoid blocking user when popup or CORS fails
+      try {
+        if (previewRef.current) {
+          const fallbackImage = await toPng(previewRef.current, { cacheBust: true, pixelRatio: 2, backgroundColor: "#ffffff" })
+          const anchor = document.createElement("a")
+          const baseName = (certificateData.certificateNumber || `${certificateData.studentName}-${certificateData.courseName}` || "certificate")
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/(^-|-$)/g, "")
+          anchor.href = fallbackImage
+          anchor.download = `${baseName || "certificate"}.png`
+          document.body.appendChild(anchor)
+          anchor.click()
+          document.body.removeChild(anchor)
+        }
+      } catch (fallbackError) {
+        console.error("[CertificateModal] Fallback download failed", fallbackError)
+      }
+      if (document && document.activeElement instanceof HTMLIFrameElement) {
+        try { document.activeElement.remove() } catch (_) {}
+      }
       toast({
         variant: "destructive",
         title: t("certificateDownloadError"),
         description: t("certificateDownloadErrorDescription"),
       })
     } finally {
-      setIsDownloading(false)
+      setIsPrinting(false)
     }
   }
 
   if (!certificateData) return null
 
+  const info = {
+    student: certificateData.studentName,
+    course: certificateData.courseName,
+    number: certificateData.certificateNumber,
+    date: certificateData.completionDate,
+  }
+
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-[98vw] max-h-[98vh] overflow-auto">
-        <DialogHeader>
+      <DialogContent
+        className="fixed inset-0 m-0 !left-0 !top-0 !translate-x-0 !translate-y-0 !transform-none !max-w-none sm:!max-w-none !max-h-none w-screen h-screen !p-0 !gap-0 !rounded-none !flex !flex-col !overflow-hidden"
+      >
+        <DialogHeader className="px-4 md:px-6 pt-4 pb-1">
           <DialogTitle className="flex items-center gap-2">
             <FileText className="w-5 h-5" />
             {t("certificateDetailsTitle")}
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-6">
-          <div className="w-full h-full overflow-auto flex items-center justify-center">
+        <div className="flex flex-col flex-1 gap-3 md:gap-4 px-4 md:px-6 pb-6">
+          <div className="absolute left-4 top-[50px] md:top-[54px] z-50 flex flex-col items-start gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowInfo((v) => !v)}
+              className="gap-2 text-xs"
+            >
+              <Info className="w-4 h-4" />
+              {showInfo ? t("close") : t("viewCertificate")}
+            </Button>
+            {showInfo && (
+              <div className="w-[280px] max-w-[90vw] grid gap-2 text-sm text-foreground bg-card border border-border rounded-lg p-3 shadow-lg">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">{t("studentName")}</span>
+                  <span className="font-semibold leading-tight">{template.nameUpper}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">{t("course")}</span>
+                  <span className="font-medium leading-tight">{info.course}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">{t("completionDate")}</span>
+                  <span>{info.date}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">{t("certificateNumber")}</span>
+                  <span className="font-mono text-[11px] leading-tight">{info.number}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-h-0 w-full bg-muted/40 rounded-lg p-2 md:p-4 overflow-auto flex items-center justify-center">
             <div
-              className="relative"
+              className="relative shadow-xl border border-border bg-white"
               style={{
                 width: "1400px",
                 height: `${(1400 * 210) / 297}px`,
@@ -149,12 +249,11 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
                       top: `${template.namePosition.y}%`,
                       transform: "translate(-50%, -50%)",
                       color: template.textColor,
-                      textShadow: "0 1px 4px rgba(0,0,0,0.35)",
                       whiteSpace: "nowrap",
                       fontSize: `${template.nameFontSize}px`,
                     }}
                   >
-                    {certificateData.studentName}
+                    {template.nameUpper}
                   </p>
                   <p
                     className="absolute font-semibold uppercase drop-shadow text-center"
@@ -163,7 +262,6 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
                       top: `${template.rolePosition.y}%`,
                       transform: "translate(-50%, -50%)",
                       color: template.accentColor,
-                      textShadow: "0 1px 4px rgba(0,0,0,0.35)",
                       whiteSpace: "nowrap",
                       fontSize: `${template.roleFontSize}px`,
                     }}
@@ -176,9 +274,9 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
           </div>
 
           <div className="flex gap-3">
-            <Button onClick={handleDownload} disabled={isDownloading} className="flex-1 gap-2" size="lg">
-              <Download className="w-4 h-4" />
-              {isDownloading ? t("downloading") : t("downloadCertificate")}
+            <Button onClick={handlePrintPdf} disabled={isPrinting} className="flex-1 gap-2" size="lg">
+              <Printer className="w-4 h-4" />
+              {isPrinting ? t("downloading") : `${t("downloadCertificate")} PDF`}
             </Button>
             <Button onClick={onClose} variant="outline" className="flex-1 bg-transparent" size="lg">
               {t("close")}

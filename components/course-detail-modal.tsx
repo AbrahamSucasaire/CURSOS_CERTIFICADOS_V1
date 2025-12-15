@@ -116,6 +116,7 @@ export default function CourseDetailModal({
   const [previewScale, setPreviewScale] = useState(1)
   const previewWrapperRef = useRef<HTMLDivElement | null>(null)
   const dragOffsetRef = useRef({ x: 0, y: 0 })
+  const [colorInputs, setColorInputs] = useState({ accentColor: templates[activeRole].accentColor, textColor: templates[activeRole].textColor })
 
   // Persist last known good templates per course locally to avoid cache resets
   const readLocalTemplate = (courseId: number): Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft> | null => {
@@ -442,6 +443,43 @@ export default function CourseDetailModal({
       reader.onerror = reject
       reader.readAsDataURL(file)
     })
+
+  const normalizeColor = (value: string, fallback: string) => {
+    if (!value) return fallback
+    let next = value.trim()
+    if (!next.startsWith("#")) next = `#${next}`
+    const valid = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+    if (valid.test(next)) return next
+    return fallback
+  }
+
+  useEffect(() => {
+    setColorInputs({
+      accentColor: templates[activeRole].accentColor,
+      textColor: templates[activeRole].textColor,
+    })
+  }, [activeRole, templates])
+
+  const handleColorPickerChange = (
+    role: "ASSISTANT" | "SPEAKER",
+    key: "accentColor" | "textColor",
+    value: string,
+  ) => {
+    updateTemplateDraft(role, { [key]: value } as any)
+    setColorInputs((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const handleColorInputChange = (key: "accentColor" | "textColor", value: string) => {
+    setColorInputs((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const handleColorInputBlur = (role: "ASSISTANT" | "SPEAKER", key: "accentColor" | "textColor") => {
+    const raw = colorInputs[key]
+    const current = templates[role][key]
+    const sanitized = normalizeColor(raw, current)
+    updateTemplateDraft(role, { [key]: sanitized } as any)
+    setColorInputs((prev) => ({ ...prev, [key]: sanitized }))
+  }
 
   const handleTemplateFile = async (role: "ASSISTANT" | "SPEAKER", file?: File | null) => {
     if (!file) return
@@ -829,9 +867,9 @@ export default function CourseDetailModal({
                           top: `${activeTemplate.namePosition.y}%`,
                           transform: "translate(-50%, -50%)",
                           color: activeTemplate.textColor,
-                          textShadow: "0 1px 4px rgba(0,0,0,0.4)",
                           whiteSpace: "nowrap",
                           fontSize: `${activeTemplate.nameFontSize}px`,
+                          textTransform: "uppercase",
                         }}
                       >
                         Nombre Completo
@@ -843,7 +881,6 @@ export default function CourseDetailModal({
                           top: `${activeTemplate.rolePosition.y}%`,
                           transform: "translate(-50%, -50%)",
                           color: activeTemplate.accentColor,
-                          textShadow: "0 1px 4px rgba(0,0,0,0.35)",
                           whiteSpace: "nowrap",
                           fontSize: `${activeTemplate.roleFontSize}px`,
                         }}
@@ -956,14 +993,17 @@ export default function CourseDetailModal({
                           <input
                             type="color"
                             value={activeTemplate.accentColor}
-                            onChange={(e) => updateTemplateDraft(activeRole, { accentColor: e.target.value })}
+                            onChange={(e) => handleColorPickerChange(activeRole, "accentColor", e.target.value)}
                             className="h-10 w-14 rounded border border-border bg-background"
+                            onClick={(e) => e.stopPropagation()}
                           />
                           <input
                             type="text"
-                            value={activeTemplate.accentColor}
-                            onChange={(e) => updateTemplateDraft(activeRole, { accentColor: e.target.value })}
+                            value={colorInputs.accentColor}
+                            onChange={(e) => handleColorInputChange("accentColor", e.target.value)}
+                            onBlur={() => handleColorInputBlur(activeRole, "accentColor")}
                             className="flex-1 px-3 py-2 rounded border border-border bg-background text-xs"
+                            placeholder="#2563eb"
                           />
                         </div>
                       </label>
@@ -973,14 +1013,17 @@ export default function CourseDetailModal({
                           <input
                             type="color"
                             value={activeTemplate.textColor}
-                            onChange={(e) => updateTemplateDraft(activeRole, { textColor: e.target.value })}
+                            onChange={(e) => handleColorPickerChange(activeRole, "textColor", e.target.value)}
                             className="h-10 w-14 rounded border border-border bg-background"
+                            onClick={(e) => e.stopPropagation()}
                           />
                           <input
                             type="text"
-                            value={activeTemplate.textColor}
-                            onChange={(e) => updateTemplateDraft(activeRole, { textColor: e.target.value })}
+                            value={colorInputs.textColor}
+                            onChange={(e) => handleColorInputChange("textColor", e.target.value)}
+                            onBlur={() => handleColorInputBlur(activeRole, "textColor")}
                             className="flex-1 px-3 py-2 rounded border border-border bg-background text-xs"
+                            placeholder="#0f172a"
                           />
                         </div>
                       </label>
