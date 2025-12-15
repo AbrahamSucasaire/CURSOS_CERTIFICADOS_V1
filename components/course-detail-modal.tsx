@@ -389,8 +389,10 @@ export default function CourseDetailModal({
       }
       const nameParts = [enrollment.paternalLastName, enrollment.maternalLastName, enrollment.firstNames].filter(Boolean).join(" ")
       const nameSlug = slugify(nameParts || enrollment.studentName)
-      const uniqueBase = `${courseId}-${enrollment.dni}-${Date.now()}`
-      const certificateNumber = `${uniqueBase}-${enrollment.dni}-${nameSlug}`
+      const uniqueBase = `${courseId}-${enrollment.dni}-${Date.now().toString(36)}`
+      const randomChunk = Math.random().toString(36).slice(2, 6)
+      const rawNumber = `${uniqueBase}-${randomChunk}-${nameSlug}`
+      const certificateNumber = rawNumber.slice(0, 64)
       const body = {
         studentName: enrollment.studentName,
         dni: enrollment.dni,

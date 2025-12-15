@@ -6,6 +6,7 @@ import { parseJsonBody, handleRouteError, buildSuccessResponse, HttpError } from
 
 const STATUS_VALUES = ["VERIFIED", "PENDING", "INVALID"] as const
 const ROLE_VALUES = ["ASSISTANT", "SPEAKER"] as const
+const MAX_CERT_NUMBER_LENGTH = 64
 
 const CertificateCreateSchema = z.object({
   id: z.string().uuid().optional(),
@@ -105,18 +106,36 @@ export async function POST(request: NextRequest) {
       [payload.courseId, role],
     )
 
-    const parsedTemplateConfig = template
-      ? {
-          backgroundUrl: template.backgroundUrl,
-          fontFamily: template.fontFamily,
-          textColor: template.textColor,
-          accentColor: template.accentColor,
-          ...(typeof template.config === "string" ? JSON.parse(template.config) : template.config),
+    let parsedTemplateConfig: Record<string, unknown> | null = null
+    if (template) {
+      let configObject: any = null
+      if (typeof template.config === "string") {
+        try {
+          configObject = JSON.parse(template.config)
+        } catch (err) {
+          console.error("[api/certificates#post] Failed to parse template.config", err)
+          configObject = null
         }
-      : null
+      } else if (template.config && typeof template.config === "object") {
+        configObject = template.config
+      }
+
+      parsedTemplateConfig = {
+        backgroundUrl: template.backgroundUrl,
+        fontFamily: template.fontFamily,
+        textColor: template.textColor,
+        accentColor: template.accentColor,
+        ...(configObject || {}),
+      }
+    }
 
     const templateConfig = payload.templateConfig ?? parsedTemplateConfig
     const certificateId = payload.id ?? randomUUID()
+    let certificateNumber = payload.certificateNumber
+    if (certificateNumber.length > MAX_CERT_NUMBER_LENGTH) {
+      const fallback = `${payload.courseId}-${payload.dni}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
+      certificateNumber = fallback.slice(0, MAX_CERT_NUMBER_LENGTH)
+    }
 
     await execute(
       "INSERT INTO Certificate (id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -126,7 +145,7 @@ export async function POST(request: NextRequest) {
         payload.dni,
         payload.courseName,
         payload.completionDate,
-        payload.certificateNumber,
+        certificateNumber,
         payload.status ?? "PENDING",
         role,
         templateConfig ? JSON.stringify(templateConfig) : null,
