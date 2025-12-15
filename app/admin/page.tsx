@@ -21,6 +21,7 @@ import { useAuth } from "@/context/auth-context"
 import { useLanguage } from "@/context/language-context"
 import LoginModal from "@/components/login-modal"
 import EditCourseModal from "@/components/edit-course-modal"
+import CourseDetailModal from "@/components/course-detail-modal"
 import type { CoursePayload, CourseDetailPayload } from "@/lib/course-transformers"
 
 type LevelCode = "BEGINNER" | "INTERMEDIATE" | "ADVANCED"
@@ -140,6 +141,7 @@ export default function AdminDashboard() {
   const [detailError, setDetailError] = useState<string | null>(null)
   const [detailReloadToken, setDetailReloadToken] = useState(0)
   const detailSectionRef = useRef<HTMLDivElement | null>(null)
+  const [showDetailModal, setShowDetailModal] = useState(false)
 
   const selectedCourseSummary = useMemo(
     () => (selectedCourseId ? courses.find((course) => course.id === selectedCourseId) ?? null : null),
@@ -401,6 +403,7 @@ export default function AdminDashboard() {
       return
     }
     setSelectedCourseId(course.id)
+    setShowDetailModal(true)
   }
 
   const handleDelete = async (id: string) => {
@@ -525,8 +528,9 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      <div className="flex-1 px-4 md:px-8 py-8">
-        <div className="max-w-7xl mx-auto">
+        <div className="flex-1 px-4 md:px-8 py-8">
+          <div className={`max-w-7xl mx-auto`}>
+            <div>
           {/* Dashboard Header */}
           <div className="mb-8">
             <h1 className="text-3xl md:text-4xl font-bold text-foreground mb-2">{t("adminDashboard")}</h1>
@@ -569,7 +573,9 @@ export default function AdminDashboard() {
           <div className="bg-card rounded-lg border border-border">
             <div className="border-b border-border px-6 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <h2 className="text-xl font-bold text-foreground">{t("courses")}</h2>
-              <button className="inline-flex items-center justify-center px-4 py-2 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors">
+                <button 
+                  onClick={handleCreateCourse}
+                  className="inline-flex items-center justify-center px-4 py-2 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors">
                 <Plus className="w-4 h-4 mr-2" /> {t("addCourse")}
               </button>
             </div>
@@ -623,7 +629,13 @@ export default function AdminDashboard() {
                     </tr>
                   ) : filteredCourses.length > 0 ? (
                     filteredCourses.map((course) => (
-                      <tr key={course.id} className="border-b border-border hover:bg-background/50 transition-colors">
+                        <tr 
+                          key={course.id} 
+                          onClick={() => handleSelectCourse(course)}
+                          className={`border-b border-border hover:bg-background/50 transition-colors cursor-pointer ${
+                            selectedCourseId === course.id ? 'bg-primary/5 hover:bg-primary/10' : ''
+                          }`}
+                        >
                         <td className="px-6 py-4">
                           <p className="font-semibold text-foreground">{course.title}</p>
                           <p className="text-xs text-muted-foreground">
@@ -654,16 +666,27 @@ export default function AdminDashboard() {
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-2">
                             <button
-                              onClick={() => handleEdit(course)}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleEdit(course)
+                                }}
                               className="p-2 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-foreground"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
                             <button
-                              onClick={() => handleDelete(course.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleDelete(course.id)
+                                }}
                               className="p-2 hover:bg-background rounded-lg transition-colors text-muted-foreground hover:text-destructive"
+                                disabled={deletingCourseId === course.id}
                             >
-                              <Trash2 className="w-4 h-4" />
+                                {deletingCourseId === course.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
                             </button>
                           </div>
                         </td>
@@ -680,6 +703,21 @@ export default function AdminDashboard() {
               </table>
             </div>
           </div>
+            </div>
+
+            {/* Course Details Modal */}
+            <CourseDetailModal
+              isOpen={showDetailModal && !!selectedCourseId}
+              onClose={() => {
+                setShowDetailModal(false)
+                handleCloseDetails()
+              }}
+              detail={selectedCourseDetail}
+              isLoading={isLoadingCourseDetail}
+              onRetry={reloadSelectedCourseDetail}
+              formatCurrency={formatCurrency}
+              formatDate={formatDate}
+            />
         </div>
       </div>
 
