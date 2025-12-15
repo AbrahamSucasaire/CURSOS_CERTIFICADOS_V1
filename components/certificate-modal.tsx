@@ -35,7 +35,8 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
       const baseWidth = 1400
       const baseHeight = (1400 * 210) / 297
       const availableW = Math.max(320, window.innerWidth - 8)
-      const availableH = Math.max(320, window.innerHeight - 140) // header + actions padding
+      // Reserve extra space for header, info toggle, and sticky actions to avoid cutting the preview
+      const availableH = Math.max(320, window.innerHeight - 220)
       const next = Math.min(1, availableW / baseWidth, availableH / baseHeight)
       setScale(next)
     }
@@ -180,7 +181,7 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-col flex-1 gap-3 md:gap-4 px-4 md:px-6 pb-6">
+        <div className="relative flex-1 grid grid-rows-[1fr_auto] gap-3 md:gap-4 px-4 md:px-6 pb-4 md:pb-6 overflow-hidden">
           <div className="absolute left-4 top-[50px] md:top-[54px] z-50 flex flex-col items-start gap-2">
             <Button
               variant="ghost"
@@ -213,7 +214,7 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
             )}
           </div>
 
-          <div className="flex-1 min-h-0 w-full bg-muted/40 rounded-lg p-2 md:p-4 overflow-auto flex items-center justify-center">
+          <div className="min-h-0 w-full bg-muted/40 rounded-lg px-2 md:px-4 pb-6 md:pb-10 pt-[30px] md:pt-[30px] overflow-auto flex items-start justify-center">
             <div
               className="relative shadow-xl border border-border bg-white"
               style={{
@@ -273,7 +274,7 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
             </div>
           </div>
 
-          <div className="flex gap-3">
+          <div className="shrink-0 flex gap-3 sticky bottom-0 bg-background/95 backdrop-blur border-t border-border pt-3 pb-2 px-4 md:px-6">
             <Button onClick={handlePrintPdf} disabled={isPrinting} className="flex-1 gap-2" size="lg">
               <Printer className="w-4 h-4" />
               {isPrinting ? t("downloading") : `${t("downloadCertificate")} PDF`}
