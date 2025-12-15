@@ -271,30 +271,20 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
                   >
                     {template.roleLabel}
                   </p>
-                  <div
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=${template.qrSize}x${template.qrSize}&data=${encodeURIComponent(certificateData.certificateNumber)}`}
+                    alt="certificate-qr"
                     className="absolute"
                     style={{
                       left: `${template.qrPosition.x}%`,
                       top: `${template.qrPosition.y}%`,
                       transform: "translate(-50%, -50%)",
-                      padding: "10px",
-                      backgroundColor: "#ffffff",
-                      borderRadius: "12px",
-                      boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
+                      width: `${template.qrSize}px`,
+                      height: `${template.qrSize}px`,
+                      objectFit: "contain",
                     }}
-                  >
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=${template.qrSize}x${template.qrSize}&data=${encodeURIComponent(certificateData.certificateNumber)}`}
-                      alt="certificate-qr"
-                      style={{
-                        width: `${template.qrSize}px`,
-                        height: `${template.qrSize}px`,
-                        objectFit: "contain",
-                        display: "block",
-                      }}
-                      crossOrigin="anonymous"
-                    />
-                  </div>
+                    crossOrigin="anonymous"
+                  />
                 </div>
               </div>
             </div>

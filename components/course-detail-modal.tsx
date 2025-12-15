@@ -123,6 +123,14 @@ export default function CourseDetailModal({
   const previewWrapperRef = useRef<HTMLDivElement | null>(null)
   const dragOffsetRef = useRef({ x: 0, y: 0 })
   const [colorInputs, setColorInputs] = useState({ accentColor: templates[activeRole].accentColor, textColor: templates[activeRole].textColor })
+  const [saveStatus, setSaveStatus] = useState<{ state: "idle" | "loading" | "success" | "error"; message?: string }>({ state: "idle" })
+
+  useEffect(() => {
+    if (saveStatus.state === "success") {
+      const id = setTimeout(() => setSaveStatus({ state: "idle" }), 5_000)
+      return () => clearTimeout(id)
+    }
+  }, [saveStatus.state])
 
   // Persist last known good templates per course locally to avoid cache resets
   const readLocalTemplate = (courseId: number): Record<"ASSISTANT" | "SPEAKER", CertificateTemplateDraft> | null => {
@@ -512,6 +520,7 @@ export default function CourseDetailModal({
 
   const saveTemplate = async (role: "ASSISTANT" | "SPEAKER") => {
     if (!detail?.id) return
+    setSaveStatus({ state: "loading" })
     try {
       setLoadingTemplates(true)
       const draft = templates[role]
@@ -577,9 +586,11 @@ export default function CourseDetailModal({
           qrSize: tpl.config?.qrSize ?? draft.qrSize,
         },
       })
-      toast.success(t("changesSaved"))
+      setSaveStatus({ state: "success", message: t("changesSaved") || "Guardado" })
+      toast.success(t("changesSaved") || "Guardado")
     } catch (error: any) {
-      toast.error(t("errorSaving"), { description: error?.message })
+      setSaveStatus({ state: "error", message: error?.message || t("errorSaving") || "Error" })
+      toast.error(t("errorSaving") || "Error", { description: error?.message })
     } finally {
       setLoadingTemplates(false)
     }
@@ -699,6 +710,7 @@ export default function CourseDetailModal({
                         onChange={(e)=>{ setPageSize(Number(e.target.value)); setPage(1) }}
                         className="px-2 py-1.5 text-xs bg-background border border-border rounded-lg text-foreground"
                       >
+                        <option value={5}>5</option>
                         <option value={10}>10</option>
                         <option value={25}>25</option>
                         <option value={50}>50</option>
@@ -917,30 +929,20 @@ export default function CourseDetailModal({
                       >
                         {previewRoleLabel}
                       </p>
-                      <div
+                      <img
+                        src={`https://api.qrserver.com/v1/create-qr-code/?size=${activeTemplate.qrSize}x${activeTemplate.qrSize}&data=PREVIEW`}
+                        alt="qr-preview"
                         className="absolute"
                         style={{
                           left: `${activeTemplate.qrPosition.x}%`,
                           top: `${activeTemplate.qrPosition.y}%`,
                           transform: "translate(-50%, -50%)",
-                          padding: "10px",
-                          backgroundColor: "#ffffff",
-                          borderRadius: "12px",
-                          boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
+                          width: `${activeTemplate.qrSize}px`,
+                          height: `${activeTemplate.qrSize}px`,
+                          objectFit: "contain",
                         }}
-                      >
-                        <img
-                          src={`https://api.qrserver.com/v1/create-qr-code/?size=${activeTemplate.qrSize}x${activeTemplate.qrSize}&data=PREVIEW`}
-                          alt="qr-preview"
-                          style={{
-                            width: `${activeTemplate.qrSize}px`,
-                            height: `${activeTemplate.qrSize}px`,
-                            objectFit: "contain",
-                            display: "block",
-                          }}
-                          crossOrigin="anonymous"
-                        />
-                      </div>
+                        crossOrigin="anonymous"
+                      />
                     </div>
                   </div>
                 </div>
@@ -1242,19 +1244,24 @@ export default function CourseDetailModal({
                         />
                       </label>
                     </div>
-                    <label className="flex flex-col gap-2 text-sm text-foreground">
-                      <span className="font-semibold">{t("roleLabel") || "Texto del rol"}</span>
-                      <input
-                        type="text"
-                        value={activeTemplate.roleLabel}
-                        onChange={(e) => updateTemplateDraft(activeRole, { roleLabel: e.target.value })}
-                        className="w-full px-3 py-2 rounded border border-border bg-background"
-                        placeholder={previewRoleLabel}
-                      />
-                    </label>
                   </div>
 
                   <div className="flex justify-end gap-2 pt-1">
+                    {saveStatus.state !== "idle" && (
+                      <span
+                        className={`text-xs px-2 py-1 rounded-full border ${
+                          saveStatus.state === "loading"
+                            ? "border-border text-muted-foreground"
+                            : saveStatus.state === "success"
+                            ? "border-green-500 text-green-600"
+                            : "border-destructive text-destructive"
+                        }`}
+                      >
+                        {saveStatus.state === "loading" && (t("saving") || "Guardando...")}
+                        {saveStatus.state === "success" && (saveStatus.message || t("changesSaved"))}
+                        {saveStatus.state === "error" && (saveStatus.message || t("errorSaving"))}
+                      </span>
+                    )}
                     <button
                       onClick={() => saveTemplate(activeRole)}
                       disabled={loadingTemplates}
