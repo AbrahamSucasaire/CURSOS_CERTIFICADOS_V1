@@ -360,12 +360,25 @@ export default function CourseDetailModal({
       
       toast.info(t("certificateDetailsTitle"), { description: t("certificateDisclaimer") })
       const role = (enrollment.participantType || "").toLowerCase().includes("ponente") ? "SPEAKER" : "ASSISTANT"
+      const slugify = (value: string, fallback = "sin-nombre") => {
+        const trimmed = (value || "").trim().toLowerCase()
+        if (!trimmed) return fallback
+        return trimmed
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "") // strip tildes/diacritics
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/(^-|-$)/g, "") || fallback
+      }
+      const nameParts = [enrollment.paternalLastName, enrollment.maternalLastName, enrollment.firstNames].filter(Boolean).join(" ")
+      const nameSlug = slugify(nameParts || enrollment.studentName)
+      const uniqueBase = `${courseId}-${enrollment.dni}-${Date.now()}`
+      const certificateNumber = `${uniqueBase}-${enrollment.dni}-${nameSlug}`
       const body = {
         studentName: enrollment.studentName,
         dni: enrollment.dni,
         courseName: detail?.title ?? "",
         completionDate: new Date().toISOString().slice(0,10),
-        certificateNumber: `${courseId}-${enrollment.dni}-${Date.now()}`,
+        certificateNumber,
         status: "PENDING",
         role,
         courseId,
