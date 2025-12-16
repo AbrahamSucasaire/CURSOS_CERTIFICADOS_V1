@@ -19,6 +19,8 @@ interface CertificateModalProps {
     role?: string | null
     templateConfig?: Record<string, any> | null
   }
+  /** When true, trigger an automatic PDF download once the modal opens */
+  autoDownload?: boolean
   /**
    * When true, resolve relative asset paths (backgrounds) to absolute URLs using window.location.
    * Use this for public verification where the modal runs in the landing page.
@@ -26,12 +28,13 @@ interface CertificateModalProps {
   resolveAssets?: boolean
 }
 
-export default function CertificateModal({ isOpen, onClose, certificateData, resolveAssets = true }: CertificateModalProps) {
+export default function CertificateModal({ isOpen, onClose, certificateData, resolveAssets = true, autoDownload = false }: CertificateModalProps) {
   const { t } = useLanguage()
   const [isPrinting, setIsPrinting] = useState(false)
   const [showInfo, setShowInfo] = useState(false)
   const previewRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1)
+  const downloadTriggeredRef = useRef(false)
   const resolveAssetUrl = useCallback(
     (url?: string | null) => {
       if (!resolveAssets) return url || undefined
@@ -189,6 +192,18 @@ export default function CertificateModal({ isOpen, onClose, certificateData, res
       setIsPrinting(false)
     }
   }
+
+  // Auto-download when requested (once per open)
+  useEffect(() => {
+    if (!isOpen || !autoDownload || !certificateData) {
+      downloadTriggeredRef.current = false
+      return
+    }
+    if (!downloadTriggeredRef.current) {
+      downloadTriggeredRef.current = true
+      handlePrintPdf().catch((err) => console.error("[CertificateModal] auto download failed", err))
+    }
+  }, [autoDownload, certificateData, isOpen])
 
   if (!certificateData) return null
 

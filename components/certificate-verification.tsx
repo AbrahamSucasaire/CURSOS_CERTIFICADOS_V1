@@ -32,6 +32,7 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [selectedCertificate, setSelectedCertificate] = useState<Certificate | null>(null)
   const [showModal, setShowModal] = useState(false)
+  const [autoDownload, setAutoDownload] = useState(false)
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -86,8 +87,9 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
     }
   }
 
-  const openCertificate = async (cert: Certificate) => {
+  const openCertificate = async (cert: Certificate, options?: { download?: boolean }) => {
     try {
+      setAutoDownload(!!options?.download)
       const params = new URLSearchParams()
       // Mirror admin flow: fetch by course when possible, fallback to id or dni
       if (cert.courseId) {
@@ -161,6 +163,7 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
       }
     } catch {
       setSelectedCertificate(cert)
+      setAutoDownload(!!options?.download)
       if (onVerified) onVerified(cert)
     } finally {
       setShowModal(true)
@@ -232,7 +235,7 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
                 </div>
               </div>
             ) : searchResults.length > 0 ? (
-              <div className="bg-card rounded-lg border border-border p-8 space-y-4 shadow-sm">
+              <div className="bg-card rounded-lg border border-border p-4 md:p-5 space-y-3 shadow-sm">
                 <div className="flex items-start gap-4">
                   <FileCheck className="w-8 h-8 text-green-500 flex-shrink-0 mt-1" />
                   <div>
@@ -242,45 +245,45 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
                 </div>
 
                   <div className="rounded-lg border border-border overflow-hidden">
-                  <div className="overflow-auto max-h-[70vh]">
-                    <table className="w-full text-sm">
-                      <thead className="bg-background/70 border-b border-border">
+                  <div className="overflow-auto max-h-[60vh]">
+                    <table className="w-full text-xs">
+                      <thead className="bg-background/80 border-b border-border sticky top-0 z-10">
                         <tr>
-                            <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("studentName")}</th>
-                            <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("dni")}</th>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold">{t("course")}</th>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("completionDate")}</th>
-                          <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("certificateNumber")}</th>
-                          <th className="px-4 py-3 text-right text-foreground font-semibold whitespace-nowrap">Acciones</th>
+                            <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("studentName")}</th>
+                            <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("dni")}</th>
+                          <th className="px-3 py-2 text-left text-foreground font-semibold">{t("course")}</th>
+                          <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("completionDate")}</th>
+                          <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("certificateNumber")}</th>
+                          <th className="px-3 py-2 text-right text-foreground font-semibold whitespace-nowrap">Acciones</th>
                         </tr>
                       </thead>
                       <tbody>
                         {searchResults.map((cert) => (
-                          <tr key={cert.id} className="border-b border-border hover:bg-background/40 transition-colors">
-                            <td className="px-4 py-3 text-foreground font-medium align-top whitespace-nowrap">{cert.studentName}</td>
-                            <td className="px-4 py-3 text-muted-foreground align-top whitespace-nowrap">{cert.dni}</td>
-                            <td className="px-4 py-3 text-foreground font-medium align-top max-w-[240px]">
+                          <tr key={cert.id} className="border-b border-border hover:bg-background/50 transition-colors">
+                            <td className="px-3 py-2 text-foreground font-medium align-top whitespace-nowrap">{cert.studentName}</td>
+                            <td className="px-3 py-2 text-muted-foreground align-top whitespace-nowrap">{cert.dni}</td>
+                            <td className="px-3 py-2 text-foreground font-medium align-top max-w-[220px]">
                               <p className="leading-snug line-clamp-2">{cert.courseName}</p>
                             </td>
-                            <td className="px-4 py-3 text-muted-foreground align-top whitespace-nowrap">{cert.completionDate}</td>
-                            <td className="px-4 py-3 text-muted-foreground align-top">
-                              <span className="text-[11px] font-mono break-all block max-w-[260px]">{cert.certificateNumber}</span>
+                            <td className="px-3 py-2 text-muted-foreground align-top whitespace-nowrap">{cert.completionDate}</td>
+                            <td className="px-3 py-2 text-muted-foreground align-top">
+                              <span className="text-[10px] font-mono break-all block max-w-[220px]">{cert.certificateNumber}</span>
                             </td>
-                            <td className="px-4 py-3 text-right align-top">
-                              <div className="flex flex-wrap justify-end gap-2">
+                            <td className="px-3 py-2 text-right align-top">
+                              <div className="flex flex-wrap justify-end gap-1.5">
                                 <button
                                   onClick={() => {
                                     openCertificate(cert)
                                   }}
-                                  className="px-3 py-2 text-sm bg-background border border-border rounded-lg hover:bg-muted flex items-center gap-2"
+                                  className="px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg hover:bg-muted flex items-center gap-1.5"
                                 >
                                   <Eye className="w-4 h-4" /> {t("viewCertificate")}
                                 </button>
                                 <button
                                   onClick={() => {
-                                    openCertificate(cert)
+                                    openCertificate(cert, { download: true })
                                   }}
-                                  className="px-3 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 flex items-center gap-2"
+                                  className="px-2.5 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 flex items-center gap-1.5"
                                 >
                                   <Download className="w-4 h-4" /> {t("downloadCertificate")}
                                 </button>
@@ -354,8 +357,10 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
         onClose={() => {
           setShowModal(false)
           setSelectedCertificate(null)
+          setAutoDownload(false)
         }}
         certificateData={normalizeTemplate(selectedCertificate) || undefined}
+        autoDownload={autoDownload}
         resolveAssets
       />
     </div>
