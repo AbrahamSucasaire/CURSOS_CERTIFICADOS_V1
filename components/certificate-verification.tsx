@@ -3,7 +3,7 @@
 import type React from "react"
 import { useLanguage } from "@/context/language-context"
 import { useEffect, useState } from "react"
-import { Search, CheckCircle, AlertCircle, FileCheck, Eye, Loader2, Download } from "lucide-react"
+import { Search, AlertCircle, FileCheck, Eye, Loader2 } from "lucide-react"
 import CertificateModal from "./certificate-modal"
 
 interface Certificate {
@@ -32,7 +32,6 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [selectedCertificate, setSelectedCertificate] = useState<Certificate | null>(null)
   const [showModal, setShowModal] = useState(false)
-  const [autoDownload, setAutoDownload] = useState(false)
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -87,9 +86,8 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
     }
   }
 
-  const openCertificate = async (cert: Certificate, options?: { download?: boolean }) => {
+  const openCertificate = async (cert: Certificate) => {
     try {
-      setAutoDownload(!!options?.download)
       const params = new URLSearchParams()
       // Mirror admin flow: fetch by course when possible, fallback to id or dni
       if (cert.courseId) {
@@ -163,7 +161,6 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
       }
     } catch {
       setSelectedCertificate(cert)
-      setAutoDownload(!!options?.download)
       if (onVerified) onVerified(cert)
     } finally {
       setShowModal(true)
@@ -214,8 +211,10 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
               <button
                 type="submit"
                 disabled={isSearching || dni.length < 8}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
               >
-                {isSearching ? t("searching") : t("searchCertificate")}
+                {isSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                <span>{isSearching ? t("searching") : t("searchCertificate")}</span>
               </button>
             </form>
           </div>
@@ -253,8 +252,8 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
                             <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("dni")}</th>
                           <th className="px-3 py-2 text-left text-foreground font-semibold">{t("course")}</th>
                           <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("completionDate")}</th>
-                          <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("certificateNumber")}</th>
-                          <th className="px-3 py-2 text-right text-foreground font-semibold whitespace-nowrap">Acciones</th>
+                            <th className="px-3 py-2 text-left text-foreground font-semibold whitespace-nowrap">{t("certificateNumber")}</th>
+                          <th className="px-3 py-2 text-right text-foreground font-semibold whitespace-nowrap">{t("viewCertificate")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -272,20 +271,10 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
                             <td className="px-3 py-2 text-right align-top">
                               <div className="flex flex-wrap justify-end gap-1.5">
                                 <button
-                                  onClick={() => {
-                                    openCertificate(cert)
-                                  }}
+                                  onClick={() => openCertificate(cert)}
                                   className="px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg hover:bg-muted flex items-center gap-1.5"
                                 >
                                   <Eye className="w-4 h-4" /> {t("viewCertificate")}
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    openCertificate(cert, { download: true })
-                                  }}
-                                  className="px-2.5 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 flex items-center gap-1.5"
-                                >
-                                  <Download className="w-4 h-4" /> {t("downloadCertificate")}
                                 </button>
                               </div>
                             </td>
@@ -357,10 +346,8 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
         onClose={() => {
           setShowModal(false)
           setSelectedCertificate(null)
-          setAutoDownload(false)
         }}
         certificateData={normalizeTemplate(selectedCertificate) || undefined}
-        autoDownload={autoDownload}
         resolveAssets
       />
     </div>
