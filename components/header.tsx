@@ -218,14 +218,7 @@ export default function Header() {
             <DialogTitle>{t("verifyYourCertificate")}</DialogTitle>
           </DialogHeader>
           <CertificateVerification
-            onVerified={(certificate) =>
-              handleCertificateVerified({
-                studentName: certificate.studentName,
-                courseName: certificate.courseName,
-                completionDate: certificate.completionDate,
-                certificateNumber: certificate.certificateNumber,
-              })
-            }
+            onVerified={(certificate) => handleCertificateVerified(certificate)}
           />
         </DialogContent>
       </Dialog>

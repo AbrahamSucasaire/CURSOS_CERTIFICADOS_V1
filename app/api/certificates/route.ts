@@ -3,6 +3,7 @@ import { NextRequest } from "next/server"
 import { z } from "zod"
 import { query, queryOne, execute } from "@/lib/mysql"
 import { parseJsonBody, handleRouteError, buildSuccessResponse, HttpError } from "@/lib/api-utils"
+import { verifyCaptchaResponse } from "@/lib/captcha"
 
 const STATUS_VALUES = ["VERIFIED", "PENDING", "INVALID"] as const
 const ROLE_VALUES = ["ASSISTANT", "SPEAKER"] as const
@@ -40,42 +41,163 @@ function normalizeCertificate(row: any) {
   const templateConfig = typeof row.templateConfig === "string" ? JSON.parse(row.templateConfig) : row.templateConfig
   return {
     ...row,
-    role: row.role ?? "ASSISTANT",
+    role: row.role ? String(row.role).toUpperCase() : "ASSISTANT",
     templateConfig: templateConfig ?? null,
     completionDate: new Date(row.completionDate).toISOString(),
   }
 }
 
+const isEmptyTemplate = (tpl: any) => {
+  if (!tpl) return true
+  if (typeof tpl !== "object") return false
+  return Object.keys(tpl).length === 0
+}
+
+const needsTemplateHydration = (tpl: any) => {
+  if (isEmptyTemplate(tpl)) return true
+  if (typeof tpl !== "object") return false
+  // If no background provided, hydrate to pull defaults (matches admin rendering)
+  if (!tpl.backgroundUrl && !tpl.backgroundImage) return true
+  return false
+}
+
+async function hydrateTemplateConfigs(certificates: any[]) {
+  if (!certificates.length) return certificates
+
+  const needsTemplate = certificates.filter((c) => c.courseId && needsTemplateHydration(c.templateConfig))
+  if (!needsTemplate.length) return certificates
+
+  const uniqueKeys = Array.from(
+    new Set(needsTemplate.map((c) => `${c.courseId}::${(c.role || "ASSISTANT").toUpperCase()}`)),
+  )
+
+  const templateMap = new Map<string, any>()
+  await Promise.all(
+    uniqueKeys.map(async (key) => {
+      const [courseId, role] = key.split("::")
+      const tpl = await queryOne(
+        "SELECT backgroundUrl, fontFamily, textColor, accentColor, config FROM CertificateTemplate WHERE courseId = ? AND role = ?",
+        [courseId, role],
+      )
+      if (tpl) {
+        let configObject: any = null
+        if (typeof tpl.config === "string") {
+          try {
+            configObject = JSON.parse(tpl.config)
+          } catch (err) {
+            console.error("[api/certificates#get] Failed to parse template.config", err)
+          }
+        } else if (tpl.config && typeof tpl.config === "object") {
+          configObject = tpl.config
+        }
+
+        templateMap.set(key, {
+          backgroundUrl: tpl.backgroundUrl,
+          fontFamily: tpl.fontFamily,
+          textColor: tpl.textColor,
+          accentColor: tpl.accentColor,
+          ...(configObject || {}),
+        })
+      }
+    }),
+  )
+
+  for (const cert of certificates) {
+    if (!cert.templateConfig && cert.courseId) {
+      const roleKey = (cert.role || "ASSISTANT").toUpperCase()
+      const key = `${cert.courseId}::${roleKey}`
+      const tpl = templateMap.get(key)
+      if (tpl) {
+        cert.templateConfig = tpl
+      }
+    }
+  }
+
+  return certificates
+}
+
+function withAbsoluteTemplate(certificates: any[], origin: string) {
+  const absolutize = (url?: string | null) => {
+    if (!url) return url
+    // Do not prefix data URLs; keep them as-is
+    if (url.startsWith("http") || url.startsWith("data:")) return url
+    return `${origin}${url.startsWith("/") ? url : `/${url}`}`
+  }
+
+  return certificates.map((cert) => {
+    if (cert?.templateConfig && typeof cert.templateConfig === "object") {
+      const tc = cert.templateConfig
+      const bg = absolutize(tc.backgroundImage ?? tc.backgroundUrl)
+      cert.templateConfig = {
+        ...tc,
+        backgroundImage: bg ?? tc.backgroundImage ?? tc.backgroundUrl ?? null,
+        backgroundUrl: bg ?? tc.backgroundUrl ?? tc.backgroundImage ?? null,
+      }
+    }
+    return cert
+  })
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const dni = searchParams.get("dni")?.trim()
+    const dniRaw = searchParams.get("dni")?.trim()
+    const dni = dniRaw ? dniRaw.replace(/\D/g, "") : undefined
     const courseId = searchParams.get("courseId")?.trim()
+    const idParam = searchParams.get("id")?.trim()
+    // Captcha temporalmente deshabilitado para verificación pública
+
+    if (idParam) {
+      const one = await queryOne(
+        "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE id = ?",
+        [idParam],
+      )
+      const origin = new URL(request.url).origin
+      const hydrated = one
+        ? withAbsoluteTemplate(await hydrateTemplateConfigs([normalizeCertificate(one)]), origin)
+        : []
+      return buildSuccessResponse({
+        certificates: hydrated,
+        certificate: hydrated[0] ?? null,
+      })
+    }
 
     if (dni) {
-      const params: unknown[] = [dni]
-      let where = "dni = ?"
+      const limit = courseId ? 100 : 200
+      const baseSelect = `SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate USE INDEX (PRIMARY)`
+      const orderLimit = `ORDER BY id DESC LIMIT ${limit}`
+
+      // First try an indexed exact match to avoid large sorts
+      const exactParams: unknown[] = [dni]
+      let exactWhere = "dni = ?"
       if (courseId) {
-        where = `${where} AND courseId = ?`
-        params.push(courseId)
+        exactWhere = `${exactWhere} AND courseId = ?`
+        exactParams.push(courseId)
+      }
+      let certificates = await query(`${baseSelect} WHERE ${exactWhere} ${orderLimit}`, exactParams)
+
+      // Fallback to normalized match (spaces removed) if exact match returns nothing
+      if (certificates.length === 0) {
+        const normalizedParams: unknown[] = [dni]
+        let normalizedWhere = "REPLACE(dni, ' ', '') = ?"
+        if (courseId) {
+          normalizedWhere = `${normalizedWhere} AND courseId = ?`
+          normalizedParams.push(courseId)
+        }
+        certificates = await query(`${baseSelect} WHERE ${normalizedWhere} ${orderLimit}`, normalizedParams)
       }
 
-      const certificate = await queryOne(
-        `SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE ${where}`,
-        params,
-      )
-
-      if (!certificate) {
-        return buildSuccessResponse({ certificate: null })
-      }
+      const origin = new URL(request.url).origin
+      const hydrated = withAbsoluteTemplate(await hydrateTemplateConfigs(certificates.map(normalizeCertificate)), origin)
 
       return buildSuccessResponse({
-        certificate: normalizeCertificate(certificate),
+        certificates: hydrated,
+        certificate: hydrated[0] ?? null,
       })
     }
 
     const LIMIT = 1000
-    const certificates = courseId
+    let certificates = courseId
       ? await query(
           "SELECT id, studentName, dni, courseName, completionDate, certificateNumber, status, role, templateConfig, courseId, createdAt, updatedAt FROM Certificate WHERE courseId = ? ORDER BY id DESC LIMIT ?",
           [courseId, LIMIT],
@@ -85,7 +207,10 @@ export async function GET(request: NextRequest) {
           [LIMIT],
         )
 
-    return buildSuccessResponse({ certificates: certificates.map(normalizeCertificate) })
+    const origin = new URL(request.url).origin
+    certificates = withAbsoluteTemplate(await hydrateTemplateConfigs(certificates.map(normalizeCertificate)), origin)
+
+    return buildSuccessResponse({ certificates })
   } catch (error) {
     return handleRouteError(error, "api/certificates#get")
   }

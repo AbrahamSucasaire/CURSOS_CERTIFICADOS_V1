@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, useMemo, useEffect } from "react"
+import { useRef, useState, useMemo, useEffect, useCallback } from "react"
 import { toPng } from "html-to-image"
 import { FileText, Printer, Info } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,14 +19,41 @@ interface CertificateModalProps {
     role?: string | null
     templateConfig?: Record<string, any> | null
   }
+  /**
+   * When true, resolve relative asset paths (backgrounds) to absolute URLs using window.location.
+   * Use this for public verification where the modal runs in the landing page.
+   */
+  resolveAssets?: boolean
 }
 
-export default function CertificateModal({ isOpen, onClose, certificateData }: CertificateModalProps) {
+export default function CertificateModal({ isOpen, onClose, certificateData, resolveAssets = true }: CertificateModalProps) {
   const { t } = useLanguage()
   const [isPrinting, setIsPrinting] = useState(false)
   const [showInfo, setShowInfo] = useState(false)
   const previewRef = useRef<HTMLDivElement | null>(null)
   const [scale, setScale] = useState(1)
+  const resolveAssetUrl = useCallback(
+    (url?: string | null) => {
+      if (!resolveAssets) return url || undefined
+      if (!url) return undefined
+      // If a full URL was saved with a different origin (e.g., localhost in prod), rewrite to current origin for same path
+      if (typeof window !== "undefined" && url.startsWith("http")) {
+        try {
+          const u = new URL(url)
+          if (u.pathname.startsWith("/certificates/")) {
+            return `${window.location.origin}${u.pathname}`
+          }
+        } catch {
+          // ignore parse errors
+        }
+        return url
+      }
+      if (url.startsWith("data:")) return url
+      if (typeof window === "undefined") return url
+      return `${window.location.origin}${url.startsWith("/") ? url : `/${url}`}`
+    },
+    [resolveAssets],
+  )
 
   // Auto-scale canvas to available viewport (width and height) while preserving base A4 landscape resolution for download
   useEffect(() => {
@@ -47,11 +74,12 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
 
   const template = useMemo(() => {
     const cfg = certificateData?.templateConfig || {}
+    const resolvedBg = resolveAssetUrl(cfg.backgroundImage ?? cfg.backgroundUrl) || cfg.backgroundUrl || cfg.backgroundImage
     const studentNameUpper = (certificateData?.studentName || "").toUpperCase()
     const roleLabelResolved = cfg.roleLabel || (certificateData?.role === "SPEAKER" ? t("speaker") : t("assistant"))
     return {
-      backgroundImage: cfg.backgroundImage || undefined,
-      backgroundUrl: (!cfg.backgroundImage && cfg.backgroundUrl) ? cfg.backgroundUrl : undefined,
+      backgroundImage: resolvedBg || cfg.backgroundImage || cfg.backgroundUrl || undefined,
+      backgroundUrl: resolvedBg || cfg.backgroundUrl || cfg.backgroundImage || undefined,
       fontFamily: cfg.fontFamily || "Inter",
       textColor: cfg.textColor || "#0f172a",
       accentColor: cfg.accentColor || "#2563eb",
@@ -64,7 +92,7 @@ export default function CertificateModal({ isOpen, onClose, certificateData }: C
       roleLabel: roleLabelResolved,
       nameUpper: studentNameUpper,
     }
-  }, [certificateData?.role, certificateData?.templateConfig, t])
+  }, [certificateData?.studentName, certificateData?.role, certificateData?.templateConfig, resolveAssetUrl, t])
 
   const handlePrintPdf = async () => {
     if (!certificateData || !previewRef.current) {

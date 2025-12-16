@@ -335,13 +335,47 @@ export default function CourseDetailModal({
       }
       
       console.log('[viewCertificate] Certificate found:', cert)
+
+      // Ensure templateConfig is parsed and hydrated (in case API sent string or missing background)
+      let tpl: any = cert.templateConfig ?? null
+      if (typeof tpl === "string") {
+        try {
+          tpl = JSON.parse(tpl)
+        } catch (err) {
+          console.error('[viewCertificate] Failed to parse templateConfig, using null', err)
+          tpl = null
+        }
+      }
+
+      if (!tpl || (typeof tpl === "object" && !tpl.backgroundUrl && !tpl.backgroundImage)) {
+        try {
+          const tplRes = await fetch(`/api/certificate-templates?courseId=${courseId}&role=${cert.role || 'ASSISTANT'}`)
+          const tplData = await tplRes.json().catch(() => ({}))
+          const tplList = Array.isArray(tplData.templates) ? tplData.templates : []
+          const roleKey = (cert.role || 'ASSISTANT').toUpperCase()
+          const tplMatch = tplList.find((t: any) => (t.role || 'ASSISTANT').toUpperCase() === roleKey)
+          if (tplMatch) {
+            tpl = {
+              backgroundUrl: tplMatch.backgroundUrl ?? null,
+              backgroundImage: tplMatch.config?.backgroundImage ?? null,
+              fontFamily: tplMatch.fontFamily ?? tpl?.fontFamily,
+              textColor: tplMatch.textColor ?? tpl?.textColor,
+              accentColor: tplMatch.accentColor ?? tpl?.accentColor,
+              ...(tplMatch.config || {}),
+            }
+          }
+        } catch (tplErr) {
+          console.error('[viewCertificate] Failed to hydrate template from certificate-templates', tplErr)
+        }
+      }
+
       const certData = {
         studentName: cert.studentName,
         courseName: cert.courseName,
         completionDate: new Date(cert.completionDate).toLocaleDateString(),
         certificateNumber: cert.certificateNumber,
         role: cert.role,
-        templateConfig: cert.templateConfig ?? null,
+        templateConfig: tpl ?? null,
       }
       console.log('[viewCertificate] Setting cert data:', certData)
       setCertData(certData)
@@ -527,11 +561,12 @@ export default function CourseDetailModal({
       setLoadingTemplates(true)
       const draft = templates[role]
       const roleLabel = role === "SPEAKER" ? "Ponente" : "Asistente"
+      const useUrl = !!draft.backgroundUrl && !draft.backgroundImage // if a URL is set, prefer it and clear base64
       const payload = {
         courseId: Number(detail.id),
         role,
-        backgroundImage: draft.backgroundImage || undefined,
-        backgroundUrl: draft.backgroundImage ? undefined : draft.backgroundUrl || undefined,
+        backgroundImage: useUrl ? undefined : draft.backgroundImage || undefined,
+        backgroundUrl: useUrl ? draft.backgroundUrl || undefined : undefined,
         fontFamily: draft.fontFamily,
         textColor: draft.textColor,
         accentColor: draft.accentColor,
@@ -557,8 +592,8 @@ export default function CourseDetailModal({
 
       const tpl = data.template || {}
       updateTemplateDraft(role, {
-        backgroundUrl: tpl.backgroundUrl ?? draft.backgroundUrl ?? null,
-        backgroundImage: tpl.config?.backgroundImage ?? null,
+        backgroundUrl: tpl.backgroundUrl ?? (useUrl ? draft.backgroundUrl ?? null : null),
+        backgroundImage: tpl.config?.backgroundImage ?? (useUrl ? null : draft.backgroundImage ?? null),
         fontFamily: tpl.fontFamily ?? draft.fontFamily,
         textColor: tpl.textColor ?? draft.textColor,
         accentColor: tpl.accentColor ?? draft.accentColor,
@@ -574,8 +609,8 @@ export default function CourseDetailModal({
       writeLocalTemplate(Number(detail.id), {
         ...templates,
         [role]: {
-          backgroundUrl: tpl.backgroundUrl ?? draft.backgroundUrl ?? null,
-          backgroundImage: tpl.config?.backgroundImage ?? null,
+          backgroundUrl: tpl.backgroundUrl ?? (useUrl ? draft.backgroundUrl ?? null : null),
+          backgroundImage: tpl.config?.backgroundImage ?? (useUrl ? null : draft.backgroundImage ?? null),
           fontFamily: tpl.fontFamily ?? draft.fontFamily,
           textColor: tpl.textColor ?? draft.textColor,
           accentColor: tpl.accentColor ?? draft.accentColor,

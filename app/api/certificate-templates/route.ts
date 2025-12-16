@@ -2,6 +2,7 @@ import { NextRequest } from "next/server"
 import { z } from "zod"
 import { query, queryOne, execute } from "@/lib/mysql"
 import { parseJsonBody, handleRouteError, buildSuccessResponse, HttpError } from "@/lib/api-utils"
+import { saveBase64Image, isBase64Image } from "@/lib/file-storage"
 
 const ROLE_VALUES = ["ASSISTANT", "SPEAKER"] as const
 
@@ -71,9 +72,8 @@ export async function POST(request: NextRequest) {
       throw new HttpError(404, "course_not_found")
     }
 
-    // Store large base64 inside config to avoid exceeding backgroundUrl column length
-    const backgroundUrl = payload.backgroundImage ? null : payload.backgroundUrl || null
-    const config = {
+    let backgroundUrl = payload.backgroundImage ? null : payload.backgroundUrl || null
+    let config = {
       backgroundImage: payload.backgroundImage || null,
       namePosition: { x: payload.namePositionX, y: payload.namePositionY },
       rolePosition: { x: payload.rolePositionX, y: payload.rolePositionY },
@@ -82,6 +82,20 @@ export async function POST(request: NextRequest) {
       roleLabel: payload.roleLabel,
       qrPosition: { x: payload.qrPositionX, y: payload.qrPositionY },
       qrSize: payload.qrSize,
+    }
+
+    // Persist base64 image to disk and use its public URL
+    if (payload.backgroundImage && isBase64Image(payload.backgroundImage)) {
+      const saved = await saveBase64Image({
+        data: payload.backgroundImage,
+        directory: `certificates/backgrounds/${payload.courseId}`,
+        filename: `background-${payload.role.toLowerCase()}`,
+      })
+      backgroundUrl = saved.relativePath
+      config = {
+        ...config,
+        backgroundImage: null, // clear base64 from config; served via backgroundUrl
+      }
     }
 
     const existing = await queryOne(

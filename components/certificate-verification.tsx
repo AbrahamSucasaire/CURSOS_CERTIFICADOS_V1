@@ -2,8 +2,9 @@
 
 import type React from "react"
 import { useLanguage } from "@/context/language-context"
-import { useState } from "react"
-import { Search, CheckCircle, AlertCircle, FileCheck, Eye, Loader2 } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Search, CheckCircle, AlertCircle, FileCheck, Eye, Loader2, Download } from "lucide-react"
+import CertificateModal from "./certificate-modal"
 
 interface Certificate {
   id: string
@@ -15,6 +16,7 @@ interface Certificate {
   status: "verified" | "pending" | "invalid"
   role?: string
   templateConfig?: any
+  courseId?: number | string
 }
 
 interface CertificateVerificationProps {
@@ -24,10 +26,12 @@ interface CertificateVerificationProps {
 export default function CertificateVerification({ onVerified }: CertificateVerificationProps) {
   const { t } = useLanguage()
   const [dni, setDni] = useState("")
-  const [searchResult, setSearchResult] = useState<Certificate | null>(null)
+  const [searchResults, setSearchResults] = useState<Certificate[]>([])
   const [hasSearched, setHasSearched] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [selectedCertificate, setSelectedCertificate] = useState<Certificate | null>(null)
+  const [showModal, setShowModal] = useState(false)
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -36,42 +40,148 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
     setErrorMessage(null)
 
     try {
-      const response = await fetch(`/api/certificates?dni=${dni}`)
-      if (!response.ok) {
-        throw new Error("Failed to verify certificate")
-      }
+      const params = new URLSearchParams()
+      params.set("dni", dni)
 
-      const data = await response.json()
-      if (data.certificate) {
-        const normalized: Certificate = {
-          ...data.certificate,
-          completionDate: new Date(data.certificate.completionDate).toLocaleDateString(),
-          status: (data.certificate.status ?? "verified").toLowerCase(),
-          role: data.certificate.role,
-          templateConfig: data.certificate.templateConfig ?? null,
-        }
-        setSearchResult(normalized)
-      } else {
-        setSearchResult(null)
+      const response = await fetch(`/api/certificates?${params.toString()}`)
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        const msg = data?.message
+        setErrorMessage(msg ? t("pleaseCheckDNI") : t("pleaseCheckDNI"))
+        setSearchResults([])
+        return
+      }
+      const list: Certificate[] = Array.isArray(data.certificates)
+        ? data.certificates.map((c: any) => {
+            let tpl = c.templateConfig ?? null
+            if (typeof tpl === "string") {
+              try {
+                tpl = JSON.parse(tpl)
+              } catch (err) {
+                console.error("[certificate-verification] failed to parse templateConfig", err)
+                tpl = null
+              }
+            }
+            return {
+              ...c,
+              completionDate: new Date(c.completionDate).toLocaleDateString(),
+              status: (c.status ?? "verified").toLowerCase(),
+              role: c.role,
+              courseId: c.courseId,
+              templateConfig: tpl,
+            }
+          })
+        : []
+
+      setSearchResults(list)
+      if (!list.length) {
+        setErrorMessage(t("certificateNotFound"))
       }
     } catch (error) {
       console.error("Certificate verification failed", error)
       setErrorMessage(t("pleaseCheckDNI"))
-      setSearchResult(null)
+      setSearchResults([])
     } finally {
       setIsSearching(false)
     }
   }
 
-  const handleViewCertificate = () => {
-    if (searchResult && onVerified) {
-      onVerified(searchResult)
+  const openCertificate = async (cert: Certificate) => {
+    try {
+      const params = new URLSearchParams()
+      // Mirror admin flow: fetch by course when possible, fallback to id or dni
+      if (cert.courseId) {
+        params.set("courseId", String(cert.courseId))
+      } else if (cert.id) {
+        params.set("id", cert.id)
+      } else {
+        params.set("dni", cert.dni)
+      }
+
+      const res = await fetch(`/api/certificates?${params.toString()}`)
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}))
+        const list = Array.isArray(data.certificates) ? data.certificates : []
+        const match =
+          list.find((c: any) => c.dni === cert.dni) || list.find((c: any) => c.id === cert.id) || (list.length ? list[0] : null)
+
+        // Build the same shape the admin modal receives
+        const hydrated = match
+          ? {
+              id: match.id,
+              dni: match.dni,
+              courseId: match.courseId,
+              status: (match.status ?? "verified").toLowerCase(),
+              studentName: match.studentName,
+              courseName: match.courseName,
+              completionDate: new Date(match.completionDate).toLocaleDateString(),
+              certificateNumber: match.certificateNumber,
+              role: match.role,
+              templateConfig: match.templateConfig ?? null,
+            }
+          : cert
+
+        let tpl = hydrated?.templateConfig ?? cert.templateConfig ?? null
+        if (typeof tpl === "string") {
+          try {
+            tpl = JSON.parse(tpl)
+          } catch (err) {
+            tpl = cert.templateConfig ?? null
+          }
+
+          // If template lacks background, hydrate from certificate templates API (same as admin fallback)
+          if ((!tpl || (typeof tpl === "object" && !tpl.backgroundUrl && !tpl.backgroundImage)) && hydrated.courseId) {
+            try {
+              const roleKey = (hydrated.role || "ASSISTANT").toUpperCase()
+              const tplRes = await fetch(`/api/certificate-templates?courseId=${hydrated.courseId}&role=${roleKey}`)
+              const tplData = await tplRes.json().catch(() => ({}))
+              const tplList = Array.isArray(tplData.templates) ? tplData.templates : []
+              const tplMatch = tplList.find((t: any) => (t.role || "ASSISTANT").toUpperCase() === roleKey)
+              if (tplMatch) {
+                tpl = {
+                  backgroundUrl: tplMatch.backgroundUrl ?? null,
+                  backgroundImage: tplMatch.config?.backgroundImage ?? null,
+                  fontFamily: tplMatch.fontFamily ?? tpl?.fontFamily,
+                  textColor: tplMatch.textColor ?? tpl?.textColor,
+                  accentColor: tplMatch.accentColor ?? tpl?.accentColor,
+                  ...(tplMatch.config || {}),
+                }
+              }
+            } catch (tplErr) {
+              console.error("[certificate-verification] hydrate template fallback failed", tplErr)
+            }
+          }
+        }
+        const fullCert = { ...hydrated, templateConfig: tpl } as Certificate
+        setSelectedCertificate(fullCert)
+        if (onVerified) onVerified(fullCert)
+      } else {
+        setSelectedCertificate(cert)
+        if (onVerified) onVerified(cert)
+      }
+    } catch {
+      setSelectedCertificate(cert)
+      if (onVerified) onVerified(cert)
+    } finally {
+      setShowModal(true)
     }
+  }
+
+  // Ensure template assets (including data URLs) are not re-prefixed in the modal
+  const normalizeTemplate = (cert: Certificate | null): Certificate | null => {
+    if (!cert) return cert
+    const tpl = cert.templateConfig
+    if (!tpl || typeof tpl !== "object") return cert
+    const bg = tpl.backgroundImage ?? tpl.backgroundUrl
+    if (bg && (bg as string).startsWith("data:")) {
+      return { ...cert, templateConfig: { ...tpl, backgroundUrl: bg, backgroundImage: bg } }
+    }
+    return cert
   }
 
   return (
     <div className="w-full">
-      <div className="max-w-2xl mx-auto">
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6">
         {/* Search Form */}
         {!hasSearched && (
           <div className="bg-card rounded-lg border border-border p-8 mb-6">
@@ -101,7 +211,6 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
               <button
                 type="submit"
                 disabled={isSearching || dni.length < 8}
-                className="w-full py-3 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isSearching ? t("searching") : t("searchCertificate")}
               </button>
@@ -122,69 +231,77 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
                   <p className="text-sm text-muted-foreground">{t("searchCertificate")}</p>
                 </div>
               </div>
-            ) : searchResult ? (
-              <div className="bg-card rounded-lg border-2 border-green-500/50 p-8 space-y-6">
+            ) : searchResults.length > 0 ? (
+              <div className="bg-card rounded-lg border border-border p-8 space-y-4 shadow-sm">
                 <div className="flex items-start gap-4">
-                  <CheckCircle className="w-8 h-8 text-green-500 flex-shrink-0 mt-1" />
+                  <FileCheck className="w-8 h-8 text-green-500 flex-shrink-0 mt-1" />
                   <div>
                     <h3 className="text-lg font-bold text-foreground">{t("certificateFound")}</h3>
-                    <p className="text-muted-foreground">{t("certificateVerified")}</p>
+                    <p className="text-muted-foreground">{searchResults.length} {t("certificateFound")}</p>
                   </div>
                 </div>
 
-                <div className="bg-background rounded-lg p-6 space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">{t("studentName")}</p>
-                      <p className="text-foreground font-semibold">{searchResult.studentName}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">{t("dni")}</p>
-                      <p className="text-foreground font-semibold">{searchResult.dni}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">{t("course")}</p>
-                      <p className="text-foreground font-semibold">{searchResult.courseName}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">{t("completionDate")}</p>
-                      <p className="text-foreground font-semibold">{searchResult.completionDate}</p>
-                    </div>
-                    <div className="col-span-2">
-                      <p className="text-xs font-semibold text-muted-foreground mb-1">{t("certificateNumber")}</p>
-                      <p className="text-foreground font-mono font-semibold text-lg">
-                        {searchResult.certificateNumber}
-                      </p>
-                    </div>
+                  <div className="rounded-lg border border-border overflow-hidden">
+                  <div className="overflow-auto max-h-[70vh]">
+                    <table className="w-full text-sm">
+                      <thead className="bg-background/70 border-b border-border">
+                        <tr>
+                            <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("studentName")}</th>
+                            <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("dni")}</th>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold">{t("course")}</th>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("completionDate")}</th>
+                          <th className="px-4 py-3 text-left text-foreground font-semibold whitespace-nowrap">{t("certificateNumber")}</th>
+                          <th className="px-4 py-3 text-right text-foreground font-semibold whitespace-nowrap">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {searchResults.map((cert) => (
+                          <tr key={cert.id} className="border-b border-border hover:bg-background/40 transition-colors">
+                            <td className="px-4 py-3 text-foreground font-medium align-top whitespace-nowrap">{cert.studentName}</td>
+                            <td className="px-4 py-3 text-muted-foreground align-top whitespace-nowrap">{cert.dni}</td>
+                            <td className="px-4 py-3 text-foreground font-medium align-top max-w-[240px]">
+                              <p className="leading-snug line-clamp-2">{cert.courseName}</p>
+                            </td>
+                            <td className="px-4 py-3 text-muted-foreground align-top whitespace-nowrap">{cert.completionDate}</td>
+                            <td className="px-4 py-3 text-muted-foreground align-top">
+                              <span className="text-[11px] font-mono break-all block max-w-[260px]">{cert.certificateNumber}</span>
+                            </td>
+                            <td className="px-4 py-3 text-right align-top">
+                              <div className="flex flex-wrap justify-end gap-2">
+                                <button
+                                  onClick={() => {
+                                    openCertificate(cert)
+                                  }}
+                                  className="px-3 py-2 text-sm bg-background border border-border rounded-lg hover:bg-muted flex items-center gap-2"
+                                >
+                                  <Eye className="w-4 h-4" /> {t("viewCertificate")}
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    openCertificate(cert)
+                                  }}
+                                  className="px-3 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 flex items-center gap-2"
+                                >
+                                  <Download className="w-4 h-4" /> {t("downloadCertificate")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between p-4 bg-green-500/10 rounded-lg border border-green-500/20">
-                  <div className="flex items-center gap-2">
-                    <FileCheck className="w-5 h-5 text-green-500" />
-                    <span className="text-sm font-semibold text-green-700 dark:text-green-400">
-                      {t("validCertificate")}
-                    </span>
-                  </div>
-                  <span className="text-xs text-muted-foreground">ID: {searchResult.id}</span>
-                </div>
-
-                <div className="flex gap-3">
-                  <button
-                    onClick={handleViewCertificate}
-                    className="flex-1 py-3 bg-primary text-primary-foreground rounded-lg font-semibold hover:bg-primary/90 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Eye className="w-4 h-4" />
-                    {t("viewCertificate")}
-                  </button>
+                <div className="flex justify-end">
                   <button
                     onClick={() => {
                       setDni("")
-                      setSearchResult(null)
+                      setSearchResults([])
                       setHasSearched(false)
                       setErrorMessage(null)
                     }}
-                    className="flex-1 py-3 bg-background border border-border rounded-lg text-foreground hover:bg-background/80 transition-colors font-semibold"
+                    className="py-3 px-4 bg-background border border-border rounded-lg text-foreground hover:bg-background/80 transition-colors font-semibold"
                   >
                     {t("searchAnother")}
                   </button>
@@ -215,7 +332,7 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
                   <button
                     onClick={() => {
                       setDni("")
-                      setSearchResult(null)
+                      setSearchResults([])
                       setHasSearched(false)
                       setErrorMessage(null)
                     }}
@@ -230,6 +347,17 @@ export default function CertificateVerification({ onVerified }: CertificateVerif
           </>
         )}
       </div>
+
+      <CertificateModal
+        key={selectedCertificate?.id || "no-cert"}
+        isOpen={showModal && !!selectedCertificate}
+        onClose={() => {
+          setShowModal(false)
+          setSelectedCertificate(null)
+        }}
+        certificateData={normalizeTemplate(selectedCertificate) || undefined}
+        resolveAssets
+      />
     </div>
   )
 }
