@@ -615,7 +615,6 @@ export default function AdminDashboard() {
                     <th className="px-6 py-4 text-left text-sm font-semibold text-foreground">{t("courseTitle")}</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-foreground">{t("instructor")}</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-foreground">{t("students")}</th>
-                    <th className="px-6 py-4 text-left text-sm font-semibold text-foreground">{t("revenue")}</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-foreground">{t("status")}</th>
                     <th className="px-6 py-4 text-left text-sm font-semibold text-foreground">{t("actions")}</th>
                   </tr>
@@ -623,7 +622,7 @@ export default function AdminDashboard() {
                 <tbody>
                   {isLoadingCourses ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
+                      <td colSpan={5} className="px-6 py-8 text-center text-muted-foreground">
                         {t("loading")}
                       </td>
                     </tr>
@@ -649,7 +648,6 @@ export default function AdminDashboard() {
                         </td>
                         <td className="px-6 py-4 text-foreground">{course.instructor}</td>
                         <td className="px-6 py-4 text-foreground font-semibold">{course.students.toLocaleString()}</td>
-                        <td className="px-6 py-4 text-foreground font-semibold">{formatCurrency(course.revenue)}</td>
                         <td className="px-6 py-4">
                           <span
                             className={`px-3 py-1 rounded-full text-xs font-semibold ${

@@ -270,11 +270,6 @@ export default function Home() {
                         </span>
                         <span className="text-sm text-muted-foreground">⭐ {course.rating}</span>
                       </div>
-                      <div className="mt-4 pt-4 border-t border-border">
-                        <p className="text-xs text-muted-foreground">
-                          {course.students.toLocaleString()} {t("studentsEnrolled")}
-                        </p>
-                      </div>
                     </div>
                   </Link>
                 )
